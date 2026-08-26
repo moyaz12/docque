@@ -1,0 +1,82 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isStaff() {
+      return isSignedIn() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'staff';
+    }
+
+    match /clinic/{clinicId} {
+      allow read: if true;
+      allow create: if false;
+      allow delete: if false;
+      allow update: if isStaff() ||
+        (
+          isSignedIn() &&
+          request.resource.data.diff(resource.data)
+            .affectedKeys()
+            .hasOnly(['nextToken', 'lastTokenDate']) &&
+          request.resource.data.nextToken is int &&
+          request.resource.data.lastTokenDate is string &&
+          (
+            (
+              request.resource.data.lastTokenDate == resource.data.lastTokenDate &&
+              request.resource.data.nextToken == resource.data.nextToken + 1
+            ) ||
+            (
+              request.resource.data.lastTokenDate != resource.data.lastTokenDate &&
+              request.resource.data.nextToken == 2
+            )
+          )
+        );
+
+      match /bookings/{bookingId} {
+        allow read: if isSignedIn();
+
+        allow create: if isStaff() ||
+          (
+            isSignedIn() &&
+            ('+91' + request.resource.data.phone) == request.auth.token.phone_number &&
+            request.resource.data.status == 'waiting' &&
+            request.resource.data.token is int &&
+            request.resource.data.token > 0 &&
+            request.resource.data.name is string &&
+            request.resource.data.name.size() > 1 &&
+            request.resource.data.date is string &&
+            request.resource.data.keys().hasOnly([
+              'name', 'phone', 'token', 'date', 'status', 'createdAt', 'fcmToken'
+            ])
+          );
+
+        allow update: if isStaff() ||
+          (
+            isSignedIn() &&
+            ('+91' + resource.data.phone) == request.auth.token.phone_number &&
+            request.resource.data.status == 'cancelled' &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+          );
+
+        allow delete: if false;
+      }
+
+      match /alerts/{alertId} {
+        allow read: if true;
+        allow create, update, delete: if isStaff();
+      }
+
+      match /settings/{doc} {
+        allow read, write: if isStaff();
+      }
+    }
+
+    match /users/{uid} {
+      allow read: if isSignedIn() && request.auth.uid == uid;
+      allow create: if false;
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}

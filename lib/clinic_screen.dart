@@ -1,0 +1,523 @@
+import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'booking_screen.dart';
+import 'token_screen.dart';
+
+const _kPrimary = Color(0xFF008B8B);
+
+class ClinicScreen extends StatefulWidget {
+  final String phone;
+  final String clinicName;
+  final String doctorName;
+  final String specialty;
+  final String location;
+  final String timing;
+  final String clinicId;
+  final int openHour;
+  final int closeHour;
+  final int consultationFee;
+  final int bookingFee;
+
+  const ClinicScreen({
+    super.key,
+    required this.phone,
+    required this.clinicName,
+    required this.doctorName,
+    required this.specialty,
+    required this.location,
+    required this.timing,
+    required this.clinicId,
+    this.openHour = 9,
+    this.closeHour = 18,
+    this.consultationFee = 0,
+    this.bookingFee = 0,
+  });
+
+  @override
+  State<ClinicScreen> createState() => _ClinicScreenState();
+}
+
+class _ClinicScreenState extends State<ClinicScreen> {
+  int? _myToken;
+  String? _myDate;
+  String _myClinicId = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadBookingState();
+  }
+
+  Future<void> _loadBookingState() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _myToken = prefs.getInt('myToken');
+      _myDate = prefs.getString('myDate');
+      _myClinicId = prefs.getString('myClinicId') ?? '';
+    });
+  }
+
+  String _initials(String value) {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return '?';
+    final parts = trimmed.split(RegExp(r'\s+'));
+    if (parts.length == 1) return parts[0].substring(0, 1).toUpperCase();
+    return (parts[0].substring(0, 1) + parts[1].substring(0, 1)).toUpperCase();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final scaffoldBg = isDark ? theme.scaffoldBackgroundColor : const Color(0xFFF4F6FA);
+    final cardColor = theme.cardColor;
+    final textColor = theme.colorScheme.onSurface;
+    final subTextColor = isDark ? Colors.grey.shade400 : Colors.grey.shade600;
+    final dividerColor = isDark ? Colors.grey.shade800 : Colors.grey.shade200;
+    final shadowColor = isDark
+        ? Colors.black.withValues(alpha: 0.4)
+        : Colors.black.withValues(alpha: 0.05);
+
+    final today = DateTime.now().toString().substring(0, 10);
+    final hasBooking = _myToken != null &&
+        _myDate == today &&
+        _myClinicId == widget.clinicId;
+    final now = DateTime.now();
+    final isClosed = now.hour < widget.openHour || now.hour >= widget.closeHour;
+
+    return Scaffold(
+      backgroundColor: scaffoldBg,
+      body: SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // ---- Header ----
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+                decoration: const BoxDecoration(
+                  color: _kPrimary,
+                  borderRadius: BorderRadius.only(
+                    bottomLeft: Radius.circular(28),
+                    bottomRight: Radius.circular(28),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        GestureDetector(
+                          onTap: () => Navigator.pop(context),
+                          child: Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.15),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Icon(Icons.arrow_back,
+                                color: Colors.white, size: 22),
+                          ),
+                        ),
+                        if (isClosed) ...[
+                          const Spacer(),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.15),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: const Row(
+                              children: [
+                                Icon(Icons.circle,
+                                    color: Colors.redAccent, size: 8),
+                                SizedBox(width: 6),
+                                Text('Closed',
+                                    style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: 56,
+                          height: 56,
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Center(
+                            child: Text(
+                              _initials(widget.doctorName.isNotEmpty
+                                  ? widget.doctorName
+                                  : widget.clinicName),
+                              style: const TextStyle(
+                                  color: _kPrimary,
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(widget.clinicName,
+                                  style: const TextStyle(
+                                      fontSize: 21,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.white)),
+                              const SizedBox(height: 2),
+                              Text(widget.doctorName,
+                                  style: const TextStyle(
+                                      fontSize: 14.5, color: Colors.white),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis),
+                              if (widget.specialty.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.15),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(widget.specialty,
+                                        style: const TextStyle(
+                                            fontSize: 11.5,
+                                            color: Colors.white,
+                                            fontWeight: FontWeight.w500)),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        const Icon(Icons.location_on_outlined,
+                            color: Colors.white70, size: 16),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(widget.location,
+                              style: const TextStyle(
+                                  color: Colors.white70, fontSize: 13),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis),
+                        ),
+                        const SizedBox(width: 12),
+                        const Icon(Icons.access_time,
+                            color: Colors.white70, size: 16),
+                        const SizedBox(width: 4),
+                        Text(widget.timing,
+                            style: const TextStyle(
+                                color: Colors.white70, fontSize: 13)),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+
+              Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (isClosed)
+                      Container(
+                        width: double.infinity,
+                        margin: const EdgeInsets.only(bottom: 16),
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Colors.red.withValues(alpha: 0.06),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                              color: Colors.red.withValues(alpha: 0.2)),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.info_outline,
+                                color: Colors.red.shade600, size: 20),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                'Clinic is currently closed. Opens at ${widget.openHour}:00',
+                                style: TextStyle(
+                                    color: Colors.red.shade700,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 13),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                    // Live queue status
+                    StreamBuilder<QuerySnapshot>(
+                      stream: FirebaseFirestore.instance
+                          .collection('clinic')
+                          .doc(widget.clinicId)
+                          .collection('bookings')
+                          .where('date', isEqualTo: today)
+                          .where('status', whereIn: ['waiting', 'done'])
+                          .snapshots(),
+                      builder: (context, snapshot) {
+                        if (snapshot.hasError) {
+                          return Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(20),
+                            decoration: BoxDecoration(
+                              color: Colors.red.withValues(alpha: 0.05),
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(
+                                  color: Colors.red.withValues(alpha: 0.2)),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(Icons.wifi_off,
+                                    color: Colors.red.shade600),
+                                const SizedBox(width: 12),
+                                Text('No internet connection',
+                                    style: TextStyle(
+                                        color: Colors.red.shade700,
+                                        fontWeight: FontWeight.w600)),
+                              ],
+                            ),
+                          );
+                        }
+
+                        final allBookings =
+                            snapshot.hasData ? snapshot.data!.docs : [];
+                        final doneCount = allBookings
+                            .where((b) => b['status'] == 'done')
+                            .length;
+
+                        // "Now serving" derives from the lowest waiting
+                        // token, so cancellations/no-shows don't break it.
+                        final waitingTokens = allBookings
+                            .where((b) => b['status'] == 'waiting')
+                            .map((b) => b['token'] as int)
+                            .toList()
+                          ..sort();
+                        final waitingCount = waitingTokens.length;
+                        final currentToken = waitingTokens.isNotEmpty
+                            ? waitingTokens.first
+                            : doneCount;
+
+                        return Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(20),
+                          decoration: BoxDecoration(
+                            color: cardColor,
+                            borderRadius: BorderRadius.circular(18),
+                            boxShadow: [
+                              BoxShadow(
+                                color: shadowColor,
+                                blurRadius: 12,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: Column(
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(Icons.groups_outlined,
+                                      color: _kPrimary, size: 18),
+                                  const SizedBox(width: 8),
+                                  Text('Live Queue',
+                                      style: TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.bold,
+                                          color: textColor)),
+                                ],
+                              ),
+                              const SizedBox(height: 18),
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceAround,
+                                children: [
+                                  Column(
+                                    children: [
+                                      Text(
+                                          allBookings.isEmpty
+                                              ? '-'
+                                              : '$currentToken',
+                                          style: const TextStyle(
+                                              fontSize: 34,
+                                              fontWeight: FontWeight.bold,
+                                              color: _kPrimary)),
+                                      Text('Now Serving',
+                                          style: TextStyle(
+                                              color: subTextColor,
+                                              fontSize: 12.5)),
+                                    ],
+                                  ),
+                                  Container(
+                                      width: 1,
+                                      height: 46,
+                                      color: dividerColor),
+                                  Column(
+                                    children: [
+                                      Text('$waitingCount',
+                                          style: const TextStyle(
+                                              fontSize: 34,
+                                              fontWeight: FontWeight.bold,
+                                              color: Colors.orange)),
+                                      Text('Waiting',
+                                          style: TextStyle(
+                                              color: subTextColor,
+                                              fontSize: 12.5)),
+                                    ],
+                                  ),
+                                  Container(
+                                      width: 1,
+                                      height: 46,
+                                      color: dividerColor),
+                                  Column(
+                                    children: [
+                                      Text('~${waitingCount * 10}+ min',
+                                          style: const TextStyle(
+                                              fontSize: 24,
+                                              fontWeight: FontWeight.bold,
+                                              color: Colors.green)),
+                                      Text('Est. Wait',
+                                          style: TextStyle(
+                                              color: subTextColor,
+                                              fontSize: 12.5)),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 16),
+
+                    if (hasBooking)
+                      GestureDetector(
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => TokenScreen(
+                                yourToken: _myToken!,
+                                clinicId: widget.clinicId,
+                              ),
+                            ),
+                          ).then((_) => _loadBookingState());
+                        },
+                        child: Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: Colors.green.shade600,
+                            borderRadius: BorderRadius.circular(14),
+                            boxShadow: [
+                              BoxShadow(
+                                color:
+                                    Colors.green.shade600.withValues(alpha: 0.25),
+                                blurRadius: 12,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.confirmation_number,
+                                  color: Colors.white),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  'Your token today: #$_myToken — Track Queue',
+                                  style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.bold),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              const Icon(Icons.arrow_forward_ios,
+                                  color: Colors.white, size: 16),
+                            ],
+                          ),
+                        ),
+                      ),
+
+                    if (!hasBooking)
+                      SizedBox(
+                        width: double.infinity,
+                        height: 56,
+                        child: ElevatedButton.icon(
+                          onPressed: () {
+                            final hour = now.hour;
+
+                            if (hour < widget.openHour ||
+                                hour >= widget.closeHour) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                    content: Text(
+                                        'Clinic is closed. Booking available ${widget.openHour}:00 AM - ${widget.closeHour > 12 ? widget.closeHour - 12 : widget.closeHour}:00 PM')),
+                              );
+                              return;
+                            }
+
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => BookingScreen(
+                                  phone: widget.phone,
+                                  clinicId: widget.clinicId,
+                                  clinicName: widget.clinicName,
+                                  doctorName: widget.doctorName,
+                                  specialty: widget.specialty,
+                                  consultationFee: widget.consultationFee,
+                                  bookingFee: widget.bookingFee,
+                                ),
+                              ),
+                            ).then((_) => _loadBookingState());
+                          },
+                          icon: const Icon(Icons.add),
+                          label: const Text('Book Appointment',
+                              style: TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.bold)),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: _kPrimary,
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

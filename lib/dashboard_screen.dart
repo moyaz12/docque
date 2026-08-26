@@ -1,0 +1,1242 @@
+import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_storage/firebase_storage.dart';
+import 'package:cunning_document_scanner/cunning_document_scanner.dart';
+import 'dart:io';
+
+const _kPrimary = Color(0xFF008B8B);
+
+class DashboardScreen extends StatefulWidget {
+  final String clinicId;
+  final String staffName;
+  final FirebaseApp staffApp;
+
+  const DashboardScreen({
+    super.key,
+    required this.clinicId,
+    required this.staffName,
+    required this.staffApp,
+  });
+
+  @override
+  State<DashboardScreen> createState() => _DashboardScreenState();
+}
+
+class _DashboardScreenState extends State<DashboardScreen> {
+  late final FirebaseFirestore _firestore =
+      FirebaseFirestore.instanceFor(app: widget.staffApp);
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _resetStaleAlert();
+  }
+
+  void _resetStaleAlert() {
+    final today = DateTime.now().toString().substring(0, 10);
+    _firestore
+        .collection('clinic')
+        .doc(widget.clinicId)
+        .collection('alerts')
+        .doc('delay')
+        .get()
+        .then((doc) {
+      if (doc.exists && doc['date'] != today) {
+        doc.reference.update({'active': false});
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final scaffoldBg = isDark ? theme.scaffoldBackgroundColor : const Color(0xFFF4F6FA);
+    final cardColor = theme.cardColor;
+    final textColor = theme.colorScheme.onSurface;
+    final subTextColor = isDark ? Colors.grey.shade400 : Colors.grey;
+    final hintColor = isDark ? Colors.grey.shade500 : Colors.grey.shade400;
+    final shadowColor = isDark
+        ? Colors.black.withValues(alpha: 0.4)
+        : Colors.black.withValues(alpha: 0.05);
+    final inactiveCardColor = isDark ? Colors.grey.shade800 : Colors.grey.shade100;
+    final inactiveBorderColor = isDark ? Colors.grey.shade700 : Colors.grey.shade300;
+    final inactiveTokenColor = isDark ? Colors.grey.shade600 : Colors.grey.shade300;
+
+    final today = DateTime.now().toString().substring(0, 10);
+    final now = DateTime.now();
+    final timeString =
+        '${now.hour > 12 ? now.hour - 12 : (now.hour == 0 ? 12 : now.hour)}:${now.minute.toString().padLeft(2, '0')} ${now.hour >= 12 ? 'PM' : 'AM'}';
+    final dateString = '${now.day}/${now.month}/${now.year}';
+
+    return Scaffold(
+      backgroundColor: scaffoldBg,
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: _kPrimary,
+        icon: const Icon(Icons.person_add, color: Colors.white),
+        label: const Text('Add Walk-in',
+            style: TextStyle(color: Colors.white)),
+        onPressed: () => _addWalkIn(context, today),
+      ),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+              decoration: const BoxDecoration(
+                color: _kPrimary,
+                borderRadius: BorderRadius.only(
+                  bottomLeft: Radius.circular(28),
+                  bottomRight: Radius.circular(28),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      GestureDetector(
+                        onTap: () => Navigator.pop(context),
+                        child: Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(Icons.arrow_back,
+                              color: Colors.white, size: 22),
+                        ),
+                      ),
+                      const Spacer(),
+                      StreamBuilder<DocumentSnapshot>(
+                        stream: _firestore
+                            .collection('clinic')
+                            .doc(widget.clinicId)
+                            .collection('alerts')
+                            .doc('delay')
+                            .snapshots(),
+                        builder: (context, snapshot) {
+                          final isActive = snapshot.hasData &&
+                              snapshot.data!.exists &&
+                              snapshot.data!['active'] == true &&
+                              snapshot.data!['date'] == today;
+                          if (isActive) {
+                            return _HeaderIconButton(
+                              icon: Icons.cancel,
+                              tooltip: 'Clear Delay Alert',
+                              iconColor: Colors.orangeAccent,
+                              onPressed: () async {
+                                try {
+                                  await _firestore
+                                      .collection('clinic')
+                                      .doc(widget.clinicId)
+                                      .collection('alerts')
+                                      .doc('delay')
+                                      .update({'active': false});
+                                  if (!mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                        content: Text('Delay alert cleared')),
+                                  );
+                                } catch (e) {
+                                  if (!mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                        content: Text(
+                                            'Failed to clear alert. Check your connection.')),
+                                  );
+                                }
+                              },
+                            );
+                          }
+                          return const SizedBox();
+                        },
+                      ),
+                      _HeaderIconButton(
+                        icon: Icons.access_time,
+                        tooltip: 'Send Delay Alert',
+                        onPressed: () => _showDelayAlert(context, today),
+                      ),
+                      const SizedBox(width: 8),
+                      _HeaderIconButton(
+                        icon: Icons.logout,
+                        tooltip: 'Staff Logout',
+                        onPressed: () async {
+                          final staffAuth =
+                              FirebaseAuth.instanceFor(app: widget.staffApp);
+                          await staffAuth.signOut();
+                          await widget.staffApp.delete();
+                          if (!mounted) return;
+                          Navigator.pop(context);
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  const Text('Staff Dashboard',
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 2),
+                  Text('${widget.staffName} · $dateString $timeString',
+                      style: const TextStyle(
+                          color: Colors.white70, fontSize: 13)),
+                ],
+              ),
+            ),
+            Expanded(
+              child: StreamBuilder<QuerySnapshot>(
+                stream: _firestore
+                    .collection('clinic')
+                    .doc(widget.clinicId)
+                    .collection('bookings')
+                    .where('date', isEqualTo: today)
+                    .where('status',
+                        whereIn: ['waiting', 'done', 'noshow', 'cancelled'])
+                    .snapshots(),
+                builder: (context, snapshot) {
+                  if (snapshot.hasError) {
+                    return const Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.wifi_off, color: Colors.grey, size: 48),
+                          SizedBox(height: 16),
+                          Text('Connection error',
+                              style: TextStyle(
+                                  color: Colors.grey,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold)),
+                          SizedBox(height: 8),
+                          Text('Check your internet and try again',
+                              style: TextStyle(
+                                  color: Colors.grey, fontSize: 13)),
+                        ],
+                      ),
+                    );
+                  }
+                  if (!snapshot.hasData) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+
+                  final bookings = snapshot.data!.docs;
+                  bookings.sort((a, b) =>
+                      (a['token'] as int).compareTo(b['token'] as int));
+
+                  final query = _searchQuery.trim().toLowerCase();
+                  final visibleBookings = query.isEmpty
+                      ? bookings
+                      : bookings.where((b) {
+                          final name =
+                              (b['name'] ?? '').toString().toLowerCase();
+                          final token = b['token'].toString();
+                          return name.contains(query) || token == query;
+                        }).toList();
+
+                  final waiting = bookings
+                      .where((b) => b['status'] == 'waiting')
+                      .toList();
+                  final done =
+                      bookings.where((b) => b['status'] == 'done').toList();
+                  final noshow = bookings
+                      .where((b) => b['status'] == 'noshow')
+                      .toList();
+
+                  return Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          decoration: BoxDecoration(
+                            color: cardColor,
+                            borderRadius: BorderRadius.circular(18),
+                            boxShadow: [
+                              BoxShadow(
+                                color: shadowColor,
+                                blurRadius: 12,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceAround,
+                            children: [
+                              _StatCard(
+                                  label: 'Total',
+                                  value:
+                                      '${waiting.length + done.length + noshow.length}',
+                                  color: Colors.blue),
+                              _StatCard(
+                                  label: 'Waiting',
+                                  value: '${waiting.length}',
+                                  color: Colors.orange),
+                              _StatCard(
+                                  label: 'Done',
+                                  value: '${done.length}',
+                                  color: Colors.green),
+                              _StatCard(
+                                  label: 'No-show',
+                                  value: '${noshow.length}',
+                                  color: Colors.red),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: cardColor,
+                            borderRadius: BorderRadius.circular(14),
+                            boxShadow: [
+                              BoxShadow(
+                                color: shadowColor,
+                                blurRadius: 10,
+                                offset: const Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: TextField(
+                            controller: _searchController,
+                            style: TextStyle(color: textColor),
+                            onChanged: (value) =>
+                                setState(() => _searchQuery = value),
+                            decoration: InputDecoration(
+                              hintText: 'Search by name or token...',
+                              hintStyle: TextStyle(color: hintColor),
+                              prefixIcon: const Icon(Icons.search,
+                                  color: _kPrimary),
+                              suffixIcon: _searchQuery.isEmpty
+                                  ? null
+                                  : IconButton(
+                                      icon: const Icon(Icons.clear,
+                                          color: Colors.grey),
+                                      onPressed: () {
+                                        _searchController.clear();
+                                        setState(() => _searchQuery = '');
+                                      },
+                                    ),
+                              filled: true,
+                              fillColor: cardColor,
+                              contentPadding: const EdgeInsets.symmetric(
+                                  vertical: 14),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide: BorderSide.none,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (waiting.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: SizedBox(
+                                  height: 56,
+                                  child: ElevatedButton.icon(
+                                    onPressed: () {
+                                      showDialog(
+                                        context: context,
+                                        builder: (context) => AlertDialog(
+                                          title: const Text('Mark as Done?'),
+                                          content: Text(
+                                              'Mark #${waiting.first['token']} ${waiting.first['name']} as done?'),
+                                          actions: [
+                                            TextButton(
+                                              onPressed: () =>
+                                                  Navigator.pop(context),
+                                              child: const Text('Cancel'),
+                                            ),
+                                            ElevatedButton(
+                                              onPressed: () async {
+                                                Navigator.pop(context);
+                                                try {
+                                                  final doc = await _firestore
+                                                      .collection('clinic')
+                                                      .doc(widget.clinicId)
+                                                      .collection('bookings')
+                                                      .doc(waiting.first.id)
+                                                      .get();
+                                                  if (doc['status'] !=
+                                                      'waiting') return;
+                                                  await _firestore
+                                                      .collection('clinic')
+                                                      .doc(widget.clinicId)
+                                                      .collection('bookings')
+                                                      .doc(waiting.first.id)
+                                                      .update({
+                                                    'status': 'done',
+                                                    'doneAt': FieldValue
+                                                        .serverTimestamp(),
+                                                  });
+                                                } catch (e) {
+                                                  if (!mounted) return;
+                                                  ScaffoldMessenger.of(context)
+                                                      .showSnackBar(
+                                                    const SnackBar(
+                                                        content: Text(
+                                                            'Failed to update. Check your internet connection.')),
+                                                  );
+                                                }
+                                              },
+                                              style: ElevatedButton.styleFrom(
+                                                  backgroundColor:
+                                                      Colors.green),
+                                              child: const Text('Yes, Done',
+                                                  style: TextStyle(
+                                                      color: Colors.white)),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    },
+                                    icon: const Icon(Icons.check),
+                                    label: Text(
+                                        'Done — #${waiting.first['token']} ${waiting.first['name']}'),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: Colors.green,
+                                      foregroundColor: Colors.white,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius:
+                                            BorderRadius.circular(12),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              SizedBox(
+                                height: 56,
+                                child: ElevatedButton.icon(
+                                  onPressed: () {
+                                    showDialog(
+                                      context: context,
+                                      builder: (context) => AlertDialog(
+                                        title:
+                                            const Text('Mark as No-show?'),
+                                        content: Text(
+                                            'Mark #${waiting.first['token']} ${waiting.first['name']} as no-show?'),
+                                        actions: [
+                                          TextButton(
+                                            onPressed: () =>
+                                                Navigator.pop(context),
+                                            child: const Text('Cancel'),
+                                          ),
+                                          ElevatedButton(
+                                            onPressed: () async {
+                                              Navigator.pop(context);
+                                              try {
+                                                final doc = await _firestore
+                                                    .collection('clinic')
+                                                    .doc(widget.clinicId)
+                                                    .collection('bookings')
+                                                    .doc(waiting.first.id)
+                                                    .get();
+                                                if (doc['status'] !=
+                                                    'waiting') return;
+                                                await _firestore
+                                                    .collection('clinic')
+                                                    .doc(widget.clinicId)
+                                                    .collection('bookings')
+                                                    .doc(waiting.first.id)
+                                                    .update(
+                                                        {'status': 'noshow'});
+                                              } catch (e) {
+                                                if (!mounted) return;
+                                                ScaffoldMessenger.of(context)
+                                                    .showSnackBar(
+                                                  const SnackBar(
+                                                      content: Text(
+                                                          'Failed to update. Check your internet connection.')),
+                                                );
+                                              }
+                                            },
+                                            style: ElevatedButton.styleFrom(
+                                                backgroundColor: Colors.red),
+                                            child: const Text('Yes, No-show',
+                                                style: TextStyle(
+                                                    color: Colors.white)),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  },
+                                  icon: const Icon(Icons.person_off),
+                                  label: const Text('No-show'),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: Colors.red,
+                                    foregroundColor: Colors.white,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius:
+                                          BorderRadius.circular(12),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      Expanded(
+                        child: visibleBookings.isEmpty
+                            ? Center(
+                                child: Text(
+                                    query.isEmpty
+                                        ? 'No bookings today'
+                                        : 'No matches for "$_searchQuery"',
+                                    style: TextStyle(color: subTextColor)))
+                            : ListView.builder(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 16),
+                                itemCount: visibleBookings.length,
+                                itemBuilder: (context, index) {
+                                  final booking = visibleBookings[index];
+                                  final status = booking['status'];
+
+                                  Color statusColor = Colors.blue;
+                                  String statusText = 'Waiting';
+                                  if (status == 'done') {
+                                    statusColor = Colors.green;
+                                    statusText = 'Done ✓';
+                                  } else if (status == 'noshow') {
+                                    statusColor = Colors.red;
+                                    statusText = 'No-show';
+                                  } else if (status == 'cancelled') {
+                                    statusColor = Colors.grey;
+                                    statusText = 'Cancelled ✕';
+                                  }
+
+                                  final data = booking.data()
+                                      as Map<String, dynamic>;
+                                  final prescriptionUrl =
+                                      data['prescriptionUrl'] as String?;
+
+                                  return GestureDetector(
+                                    onTap: () {
+                                      if (status == 'waiting') {
+                                        _showBookingActions(
+                                            context, booking);
+                                      } else if (status == 'done') {
+                                        _showPrescriptionActions(context,
+                                            booking, prescriptionUrl);
+                                      }
+                                    },
+                                    onLongPress: () {
+                                      if (status == 'waiting') return;
+                                      showDialog(
+                                        context: context,
+                                        builder: (context) => AlertDialog(
+                                          title: const Text('Undo?'),
+                                          content: Text(
+                                              'Move #${booking['token']} ${booking['name']} back to waiting?'),
+                                          actions: [
+                                            TextButton(
+                                              onPressed: () =>
+                                                  Navigator.pop(context),
+                                              child: const Text('Cancel'),
+                                            ),
+                                            ElevatedButton(
+                                              onPressed: () async {
+                                                Navigator.pop(context);
+                                                try {
+                                                  await _firestore
+                                                      .collection('clinic')
+                                                      .doc(widget.clinicId)
+                                                      .collection('bookings')
+                                                      .doc(booking.id)
+                                                      .update({
+                                                    'status': 'waiting'
+                                                  });
+                                                  if (!mounted) return;
+                                                  ScaffoldMessenger.of(
+                                                          context)
+                                                      .showSnackBar(
+                                                    const SnackBar(
+                                                        content: Text(
+                                                            'Moved back to waiting')),
+                                                  );
+                                                } catch (e) {
+                                                  if (!mounted) return;
+                                                  ScaffoldMessenger.of(
+                                                          context)
+                                                      .showSnackBar(
+                                                    const SnackBar(
+                                                        content: Text(
+                                                            'Failed to update. Check your internet connection.')),
+                                                  );
+                                                }
+                                              },
+                                              style: ElevatedButton.styleFrom(
+                                                  backgroundColor:
+                                                      const Color(
+                                                          0xFF008B8B)),
+                                              child: const Text('Yes, Undo',
+                                                  style: TextStyle(
+                                                      color: Colors.white)),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    },
+                                    child: Container(
+                                      margin:
+                                          const EdgeInsets.only(bottom: 12),
+                                      padding: const EdgeInsets.all(16),
+                                      decoration: BoxDecoration(
+                                        color: status == 'waiting'
+                                            ? cardColor
+                                            : inactiveCardColor,
+                                        borderRadius:
+                                            BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: status == 'waiting'
+                                              ? const Color(0xFF008B8B)
+                                              : inactiveBorderColor,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Container(
+                                            width: 48,
+                                            height: 48,
+                                            decoration: BoxDecoration(
+                                              color: status == 'waiting'
+                                                  ? const Color(0xFF008B8B)
+                                                  : inactiveTokenColor,
+                                              shape: BoxShape.circle,
+                                            ),
+                                            child: Center(
+                                              child: Text(
+                                                '#${booking['token']}',
+                                                style: TextStyle(
+                                                  color: status == 'waiting'
+                                                      ? Colors.white
+                                                      : subTextColor,
+                                                  fontWeight: FontWeight.bold,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 16),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(booking['name'],
+                                                    style: TextStyle(
+                                                        fontWeight:
+                                                            FontWeight.bold,
+                                                        fontSize: 16,
+                                                        color: textColor)),
+                                                Text(
+                                                    booking['phone'] ==
+                                                            'Walk-in'
+                                                        ? 'Walk-in patient'
+                                                        : '+91 ${booking['phone'] ?? ''}',
+                                                    style: TextStyle(
+                                                        color: subTextColor,
+                                                        fontSize: 13)),
+                                              ],
+                                            ),
+                                          ),
+                                          Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.end,
+                                            children: [
+                                              Row(
+                                                mainAxisSize:
+                                                    MainAxisSize.min,
+                                                children: [
+                                                  if (status == 'done' &&
+                                                      prescriptionUrl != null)
+                                                    const Padding(
+                                                      padding:
+                                                          EdgeInsets.only(
+                                                              right: 6),
+                                                      child: Icon(
+                                                          Icons.description,
+                                                          size: 14,
+                                                          color: Color(
+                                                              0xFF008B8B)),
+                                                    ),
+                                                  Container(
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                        horizontal: 12,
+                                                        vertical: 6),
+                                                    decoration: BoxDecoration(
+                                                      color: statusColor
+                                                          .withValues(
+                                                              alpha: 0.1),
+                                                      borderRadius:
+                                                          BorderRadius
+                                                              .circular(20),
+                                                    ),
+                                                    child: Text(
+                                                      statusText,
+                                                      style: TextStyle(
+                                                        color: statusColor,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                        fontSize: 12,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                              if (status == 'noshow' ||
+                                                  status == 'cancelled')
+                                                Text('Long press to undo',
+                                                    style: TextStyle(
+                                                        color: subTextColor,
+                                                        fontSize: 10)),
+                                              if (status == 'waiting')
+                                                Text('Tap for options',
+                                                    style: TextStyle(
+                                                        color: subTextColor,
+                                                        fontSize: 10)),
+                                              if (status == 'done')
+                                                Text(
+                                                    prescriptionUrl == null
+                                                        ? 'Tap: prescription • Hold: undo'
+                                                        : 'Tap: view Rx • Hold: undo',
+                                                    style: TextStyle(
+                                                        color: subTextColor,
+                                                        fontSize: 10)),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showPrescriptionActions(BuildContext context,
+      QueryDocumentSnapshot booking, String? prescriptionUrl) {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    backgroundColor: const Color(0xFF008B8B),
+                    child: Text('#${booking['token']}',
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold)),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(booking['name'],
+                        style: const TextStyle(
+                            fontSize: 17, fontWeight: FontWeight.bold)),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            if (prescriptionUrl != null)
+              ListTile(
+                leading: const Icon(Icons.visibility_outlined,
+                    color: Color(0xFF008B8B)),
+                title: const Text('View Prescription'),
+                onTap: () {
+                  Navigator.pop(context);
+                  _viewPrescription(context, prescriptionUrl);
+                },
+              ),
+            ListTile(
+              leading: const Icon(Icons.document_scanner_outlined,
+                  color: Color(0xFF008B8B)),
+              title: Text(prescriptionUrl == null
+                  ? 'Scan & Upload Prescription'
+                  : 'Replace Prescription'),
+              onTap: () {
+                Navigator.pop(context);
+                _scanAndUploadPrescription(context, booking);
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _viewPrescription(BuildContext context, String url) {
+    showDialog(
+      context: context,
+      builder: (context) => Dialog(
+        insetPadding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: InteractiveViewer(
+                child: Image.network(
+                  url,
+                  loadingBuilder: (context, child, progress) {
+                    if (progress == null) return child;
+                    return const Padding(
+                      padding: EdgeInsets.all(48),
+                      child: CircularProgressIndicator(),
+                    );
+                  },
+                  errorBuilder: (context, error, stackTrace) =>
+                      const Padding(
+                    padding: EdgeInsets.all(48),
+                    child: Text('Could not load prescription image.'),
+                  ),
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _scanAndUploadPrescription(
+    BuildContext context, QueryDocumentSnapshot booking) async {
+  List<String>? imagesPath;
+  try {
+    imagesPath = await CunningDocumentScanner.getPictures(noOfPages: 1);
+  } catch (e) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+          content: Text(
+              'Could not open the scanner. Check camera permission and try again.')),
+    );
+    return;
+  }
+
+  if (imagesPath == null || imagesPath.isEmpty) return;
+
+  // Grab the messenger only if context is still valid — but don't
+  // bail out of the upload just because it isn't.
+  final messenger = context.mounted ? ScaffoldMessenger.of(context) : null;
+
+  if (context.mounted) {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(
+        child: CircularProgressIndicator(color: Color(0xFF008B8B)),
+      ),
+    );
+  }
+
+  try {
+    final file = File(imagesPath.first);
+    final storage = FirebaseStorage.instanceFor(app: widget.staffApp);
+    final ref = storage.ref('prescriptions/${widget.clinicId}/${booking.id}.jpg');
+
+    await ref.putFile(file);
+    final url = await ref.getDownloadURL();
+
+    await booking.reference.update({
+      'prescriptionUrl': url,
+      'prescriptionUploadedAt': FieldValue.serverTimestamp(),
+    });
+
+    if (context.mounted) {
+      Navigator.pop(context); // close the loading dialog
+    }
+    messenger?.showSnackBar(
+      const SnackBar(content: Text('Prescription uploaded ✅')),
+    );
+  } catch (e) {
+    if (context.mounted) {
+      Navigator.pop(context);
+    }
+    messenger?.showSnackBar(
+      SnackBar(content: Text('Upload failed: ${e.toString()}')),
+    );
+  }
+}
+  void _showBookingActions(
+      BuildContext context, QueryDocumentSnapshot booking) {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    backgroundColor: const Color(0xFF008B8B),
+                    child: Text('#${booking['token']}',
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold)),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(booking['name'],
+                        style: const TextStyle(
+                            fontSize: 17, fontWeight: FontWeight.bold)),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading:
+                  const Icon(Icons.check_circle, color: Colors.green),
+              title: const Text('Mark as Done'),
+              onTap: () async {
+                Navigator.pop(context);
+                await _updateBookingStatus(context, booking, 'done',
+                    extra: {'doneAt': FieldValue.serverTimestamp()});
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.person_off, color: Colors.red),
+              title: const Text('Mark as No-show'),
+              onTap: () async {
+                Navigator.pop(context);
+                await _updateBookingStatus(context, booking, 'noshow');
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.cancel_outlined,
+                  color: Colors.grey),
+              title: const Text('Cancel Booking'),
+              onTap: () async {
+                Navigator.pop(context);
+                await _updateBookingStatus(context, booking, 'cancelled');
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _updateBookingStatus(
+      BuildContext context, QueryDocumentSnapshot booking, String newStatus,
+      {Map<String, dynamic>? extra}) async {
+    try {
+      final doc = await _firestore
+          .collection('clinic')
+          .doc(widget.clinicId)
+          .collection('bookings')
+          .doc(booking.id)
+          .get();
+      if (doc['status'] != 'waiting') return;
+      await _firestore
+          .collection('clinic')
+          .doc(widget.clinicId)
+          .collection('bookings')
+          .doc(booking.id)
+          .update({'status': newStatus, if (extra != null) ...extra});
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text(
+                'Failed to update. Check your internet connection.')),
+      );
+    }
+  }
+
+  void _showDelayAlert(BuildContext context, String today) {
+    showDialog(
+      context: context,
+      builder: (context) {
+        String selectedDelay = '10';
+        return StatefulBuilder(
+          builder: (context, setState) => AlertDialog(
+            title: const Text('Send Delay Alert'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Doctor is delayed by:'),
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 8,
+                  children: ['10', '20', '30', '45', '60'].map((mins) {
+                    return ChoiceChip(
+                      label: Text('$mins min'),
+                      selected: selectedDelay == mins,
+                      onSelected: (_) =>
+                          setState(() => selectedDelay = mins),
+                      selectedColor: const Color(0xFF008B8B),
+                      labelStyle: TextStyle(
+                        color: selectedDelay == mins
+                            ? Colors.white
+                            : Colors.black,
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: () async {
+                  try {
+                    await _firestore
+                        .collection('clinic')
+                        .doc(widget.clinicId)
+                        .collection('alerts')
+                        .doc('delay')
+                        .set({
+                      'message':
+                          'Doctor delayed by $selectedDelay minutes',
+                      'delayMinutes': int.parse(selectedDelay),
+                      'date': today,
+                      'active': true,
+                      'updatedAt': FieldValue.serverTimestamp(),
+                    });
+                    if (!context.mounted) return;
+                    Navigator.pop(context);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                          content: Text(
+                              'Alert sent — delayed by $selectedDelay mins')),
+                    );
+                  } catch (e) {
+                    if (!context.mounted) return;
+                    Navigator.pop(context);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                          content: Text(
+                              'Failed to send alert. Check your connection.')),
+                    );
+                  }
+                },
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF008B8B)),
+                child: const Text('Send Alert',
+                    style: TextStyle(color: Colors.white)),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  void _addWalkIn(BuildContext context, String today) {
+    final nameController = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Add Walk-in Patient'),
+        content: TextField(
+          controller: nameController,
+          decoration:
+              const InputDecoration(hintText: 'Patient name'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              final walkInName = nameController.text.trim();
+              if (walkInName.isEmpty ||
+                  walkInName.length < 2 ||
+                  walkInName.replaceAll(' ', '').isEmpty) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                      content: Text('Please enter a valid name')),
+                );
+                return;
+              }
+
+              try {
+                final existingWalkIn = await _firestore
+                    .collection('clinic')
+                    .doc(widget.clinicId)
+                    .collection('bookings')
+                    .where('date', isEqualTo: today)
+                    .where('phone', isEqualTo: 'Walk-in')
+                    .where('name', isEqualTo: walkInName)
+                    .where('status', isEqualTo: 'waiting')
+                    .get();
+
+                if (existingWalkIn.docs.isNotEmpty) {
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                        content: Text(
+                            '$walkInName is already in the queue!')),
+                  );
+                  return;
+                }
+
+                final clinicRef =
+                    _firestore.collection('clinic').doc(widget.clinicId);
+
+                await _firestore.runTransaction((transaction) async {
+                  final clinicDoc = await transaction.get(clinicRef);
+                  final lastDate =
+                      clinicDoc.data()?['lastTokenDate'] ?? '';
+                  int nextToken = 1;
+                  if (lastDate == today) {
+                    nextToken =
+                        (clinicDoc.data()?['nextToken'] ?? 1) as int;
+                  }
+                  final newBookingRef =
+                      clinicRef.collection('bookings').doc();
+                  transaction.set(newBookingRef, {
+                    'name': walkInName,
+                    'phone': 'Walk-in',
+                    'token': nextToken,
+                    'date': today,
+                    'status': 'waiting',
+                    'createdAt': FieldValue.serverTimestamp(),
+                  });
+                  transaction.update(clinicRef, {
+                    'nextToken': nextToken + 1,
+                    'lastTokenDate': today,
+                  });
+                });
+
+                if (!context.mounted) return;
+                Navigator.pop(context);
+              } catch (e) {
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                      content: Text(
+                          'Failed to add walk-in. Please try again.')),
+                );
+              }
+            },
+            style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF008B8B)),
+            child: const Text('Add',
+                style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HeaderIconButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+  final Color iconColor;
+
+  const _HeaderIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.iconColor = Colors.white,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: GestureDetector(
+        onTap: onPressed,
+        child: Container(
+          margin: const EdgeInsets.only(left: 8),
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.15),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(icon, color: iconColor, size: 20),
+        ),
+      ),
+    );
+  }
+}
+
+class _StatCard extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color color;
+
+  const _StatCard({
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 72,
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        children: [
+          Text(value,
+              style: TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.bold,
+                  color: color)),
+          Text(label,
+              style:
+                  const TextStyle(color: Colors.grey, fontSize: 12)),
+        ],
+      ),
+    );
+  }
+}

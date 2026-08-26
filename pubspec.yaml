@@ -1,0 +1,47 @@
+name: docqueue
+description: "Book your doctor appointments online"
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.12.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  firebase_core: ^3.0.0
+  firebase_auth: ^5.0.0
+  shared_preferences: ^2.2.2
+  cloud_firestore: ^5.0.0
+  cupertino_icons: ^1.0.8
+  pinput: ^5.0.0
+  firebase_messaging: ^15.2.10
+  url_launcher: ^6.3.2
+  firebase_storage: ^12.4.10
+  image_picker: ^1.2.3
+  video_player: ^2.9.2
+  cunning_document_scanner: ^2.8.0
+  google_fonts: ^8.2.1
+  cloud_functions: ^5.1.0
+  razorpay_flutter: ^1.4.5
+  package_info_plus: ^8.0.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_launcher_icons: ^0.14.3
+  flutter_lints: ^6.0.0
+
+flutter_launcher_icons:
+  android: "launcher_icon"
+  ios: true
+  image_path: "assets/icon/icon.png"
+  min_sdk_android: 21
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icon/
+    - assets/videos/splash.mp4
+    - assets/docque_logo.jpeg
