@@ -6,14 +6,13 @@ import 'firebase_options.dart';
 import 'otp_screen.dart';
 import 'main_navigation_screen.dart';
 import 'force_update_screen.dart';
+import 'history_screen.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-
-// Bump this every time you publish a new build to the Play Store.
-// Must match android/app/build.gradle's versionCode.
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 // ---- Dark mode ----
 final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier(ThemeMode.light);
@@ -32,6 +31,69 @@ void toggleDarkMode(bool isDark) async {
   await prefs.setBool(_kThemePrefKey, isDark);
 }
 
+// ---- Notifications ----
+final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+final FlutterLocalNotificationsPlugin flnp = FlutterLocalNotificationsPlugin();
+
+const AndroidNotificationChannel _appointmentChannel = AndroidNotificationChannel(
+  'appointment_updates',
+  'Appointment Updates',
+  description: 'Booking confirmations, reminders, cancellations, prescriptions',
+  importance: Importance.high,
+);
+
+Future<void> _handleNotificationTap() async {
+  final prefs = await SharedPreferences.getInstance();
+  final phone = prefs.getString('loggedInPhone') ?? '';
+  navigatorKey.currentState?.push(
+    MaterialPageRoute(builder: (_) => HistoryScreen(phone: phone)),
+  );
+}
+
+Future<void> _setupNotifications() async {
+    await flnp
+      .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+      ?.createNotificationChannel(_appointmentChannel);
+
+  await flnp.initialize(
+    const InitializationSettings(
+      android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+      iOS: DarwinInitializationSettings(),
+    ),
+    onDidReceiveNotificationResponse: (response) {
+      _handleNotificationTap();
+    },
+  );
+
+  FirebaseMessaging.onMessage.listen((message) {
+    final notification = message.notification;
+    if (notification == null) return;
+    flnp.show(
+      message.hashCode,
+      notification.title,
+      notification.body,
+      const NotificationDetails(
+        android: AndroidNotificationDetails(
+          'appointment_updates',
+          'Appointment Updates',
+          importance: Importance.high,
+          priority: Priority.high,
+        ),
+        iOS: DarwinNotificationDetails(),
+      ),
+    );
+  });
+
+  FirebaseMessaging.onMessageOpenedApp.listen((message) {
+    _handleNotificationTap();
+  });
+
+  final initialMessage = await FirebaseMessaging.instance.getInitialMessage();
+  if (initialMessage != null) {
+    _handleNotificationTap();
+  }
+}
+
 @pragma('vm:entry-point')
 Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
@@ -46,6 +108,7 @@ void main() async {
   // FCM setup
   await FirebaseMessaging.instance.requestPermission();
   FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+  await _setupNotifications();
 
   await SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,
@@ -66,6 +129,7 @@ class ClinicApp extends StatelessWidget {
       valueListenable: themeNotifier,
       builder: (context, mode, _) {
         return MaterialApp(
+          navigatorKey: navigatorKey,
           title: 'DocQue',
           debugShowCheckedModeBanner: false,
           themeMode: mode,
@@ -111,13 +175,13 @@ class _SplashScreenState extends State<SplashScreen> {
 
     // Force-update check
     try {
-  final packageInfo = await PackageInfo.fromPlatform();
-  final currentVersionCode = int.tryParse(packageInfo.buildNumber) ?? 0;
+      final packageInfo = await PackageInfo.fromPlatform();
+      final currentVersionCode = int.tryParse(packageInfo.buildNumber) ?? 0;
 
-  final configDoc = await FirebaseFirestore.instance
-      .collection('app_config')
-      .doc('android')
-      .get();
+      final configDoc = await FirebaseFirestore.instance
+          .collection('app_config')
+          .doc('android')
+          .get();
 
       if (configDoc.exists) {
         final minVersion =

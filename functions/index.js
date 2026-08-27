@@ -1,14 +1,22 @@
 const Razorpay = require("razorpay");
 const crypto = require("crypto");
 const { onDocumentUpdated, onDocumentWritten } = require("firebase-functions/v2/firestore");
-const { onCall, HttpsError } = require("firebase-functions/v2/https");
+const { onCall, HttpsError, onRequest } = require("firebase-functions/v2/https");
 const { defineSecret } = require("firebase-functions/params");
 const admin = require("firebase-admin");
+const { CloudTasksClient } = require("@google-cloud/tasks");
 
 admin.initializeApp();
 
 const db = admin.firestore();
 const messaging = admin.messaging();
+
+const tasksClient = new CloudTasksClient();
+const PROJECT_ID = process.env.GCLOUD_PROJECT;
+const REGION = "asia-south1";
+const QUEUE = "appointment-reminders";
+const AVG_MINUTES_PER_PATIENT = 10; // matches booking_screen.dart's wait estimate
+const REMINDER_FN_URL = `https://${REGION}-${PROJECT_ID}.cloudfunctions.net/sendScheduledReminder`;
 
 // Triggered when a booking status changes
 exports.onBookingStatusChanged = onDocumentUpdated(
@@ -78,23 +86,6 @@ exports.onBookingStatusChanged = onDocumentUpdated(
           }
         }
       }
-    }
-
-    if (after.status === "cancelled" && after.fcmToken) {
-      await messaging.send({
-        token: after.fcmToken,
-        notification: {
-          title: "Booking Cancelled",
-          body: `Your appointment at ${clinicName} has been cancelled.`,
-        },
-        android: {
-          priority: "high",
-          notification: {
-            sound: "default",
-            channelId: "queue_updates",
-          },
-        },
-      });
     }
 
     return null;
@@ -234,3 +225,207 @@ exports.verifyRazorpayPayment = onCall(
     return { verified: isValid };
   }
 );
+
+// ---- Appointment notification helpers ----
+
+async function cancelTask(taskName) {
+  if (!taskName) return;
+  try {
+    await tasksClient.deleteTask({ name: taskName });
+  } catch (e) {
+    // already ran or already gone — safe to ignore
+  }
+}
+
+async function scheduleTask({ clinicId, bookingId, reminderType, sendAtMillis }) {
+  const queuePath = tasksClient.queuePath(PROJECT_ID, REGION, QUEUE);
+  const [response] = await tasksClient.createTask({
+    parent: queuePath,
+    task: {
+      httpRequest: {
+        httpMethod: "POST",
+        url: REMINDER_FN_URL,
+        headers: { "Content-Type": "application/json" },
+        body: Buffer.from(
+          JSON.stringify({ clinicId, bookingId, reminderType })
+        ).toString("base64"),
+      },
+      scheduleTime: { seconds: Math.floor(sendAtMillis / 1000) },
+    },
+  });
+  return response.name;
+}
+
+// Recomputes queue position and (re)schedules this booking's two reminders.
+async function rescheduleRemindersForBooking(clinicId, bookingId, data, patientsAhead) {
+  if (data.status !== "waiting") return;
+
+  await cancelTask(data.reminder1hrTaskName);
+  await cancelTask(data.reminder5minTaskName);
+
+  const estimatedWaitMs = patientsAhead * AVG_MINUTES_PER_PATIENT * 60000;
+  const estimatedTime = Date.now() + estimatedWaitMs;
+  const at1hr = estimatedTime - 60 * 60000;
+  const at5min = estimatedTime - 5 * 60000;
+
+  const updates = {};
+
+  if (at1hr > Date.now() && !data.reminder1hrSent) {
+    updates.reminder1hrTaskName = await scheduleTask({
+      clinicId, bookingId, reminderType: "1hr", sendAtMillis: at1hr,
+    });
+  } else {
+    updates.reminder1hrTaskName = admin.firestore.FieldValue.delete();
+  }
+
+  if (at5min > Date.now() && !data.reminder5minSent) {
+    updates.reminder5minTaskName = await scheduleTask({
+      clinicId, bookingId, reminderType: "5min", sendAtMillis: at5min,
+    });
+  } else {
+    updates.reminder5minTaskName = admin.firestore.FieldValue.delete();
+  }
+
+  await db
+    .collection("clinic").doc(clinicId)
+    .collection("bookings").doc(bookingId)
+    .update(updates);
+}
+
+// Called whenever the queue shifts (someone marked done/noshow/cancelled) —
+// recalculates every remaining waiting patient's position.
+async function rescheduleAllWaitingForDate(clinicId, date) {
+  const waitingSnap = await db
+    .collection("clinic").doc(clinicId).collection("bookings")
+    .where("date", "==", date)
+    .where("status", "==", "waiting")
+    .orderBy("token", "asc")
+    .get();
+
+  for (let i = 0; i < waitingSnap.docs.length; i++) {
+    const doc = waitingSnap.docs[i];
+    await rescheduleRemindersForBooking(clinicId, doc.id, doc.data(), i);
+  }
+}
+
+// Single entry point for the four doc-driven notifications.
+exports.onBookingWritten = onDocumentWritten(
+  "clinic/{clinicId}/bookings/{bookingId}",
+  async (event) => {
+    const clinicId = event.params.clinicId;
+    const bookingId = event.params.bookingId;
+    const before = event.data.before.exists ? event.data.before.data() : null;
+    const after = event.data.after.exists ? event.data.after.data() : null;
+    if (!after) return null;
+
+    const bookingRef = event.data.after.ref;
+    const clinicDoc = await db.collection("clinic").doc(clinicId).get();
+    const doctorName = clinicDoc.data()?.doctor ?? "your doctor";
+    const isNew = !before;
+
+    // 1. Booked confirmed — cash (instant) or online (only once paymentStatus flips to 'paid')
+    const justConfirmedCash = isNew && after.paymentMethod === "cash";
+    const justPaid = before && before.paymentStatus !== "paid" && after.paymentStatus === "paid";
+
+    if ((justConfirmedCash || justPaid) && !after.confirmationSent && after.fcmToken) {
+      await messaging.send({
+        token: after.fcmToken,
+        notification: {
+          title: "✅ Appointment Confirmed",
+          body: `Your appointment with Dr. ${doctorName} has been confirmed for ${after.date}, Token #${after.token}.`,
+        },
+        data: { type: "booking_confirmed", clinicId, bookingId },
+        android: { priority: "high", notification: { sound: "default", channelId: "appointment_updates" } },
+        apns: { payload: { aps: { sound: "default" } } },
+      });
+      await bookingRef.update({ confirmationSent: true });
+    }
+
+    if (isNew && after.status === "waiting") {
+      // new booking joining the back of the queue doesn't shift anyone else
+      const waitingSnap = await db
+        .collection("clinic").doc(clinicId).collection("bookings")
+        .where("date", "==", after.date).where("status", "==", "waiting")
+        .orderBy("token", "asc").get();
+      const patientsAhead = waitingSnap.docs.findIndex((d) => d.id === bookingId);
+      await rescheduleRemindersForBooking(clinicId, bookingId, after, Math.max(patientsAhead, 0));
+    }
+
+    // 2. Cancelled
+    if (before && before.status !== "cancelled" && after.status === "cancelled") {
+      await cancelTask(after.reminder1hrTaskName);
+      await cancelTask(after.reminder5minTaskName);
+
+      if (after.fcmToken) {
+        let body = `Your appointment with Dr. ${doctorName} on ${after.date} has been cancelled.`;
+        if (after.paymentMethod === "online" && after.paymentStatus === "paid") {
+          body += " Your booking fee will be refunded within 5-7 business days.";
+        }
+        await messaging.send({
+          token: after.fcmToken,
+          notification: { title: "❌ Appointment Cancelled", body },
+          data: { type: "booking_cancelled", clinicId, bookingId },
+          android: { priority: "high", notification: { sound: "default", channelId: "appointment_updates" } },
+          apns: { payload: { aps: { sound: "default" } } },
+        });
+      }
+      await rescheduleAllWaitingForDate(clinicId, after.date);
+    }
+
+    // 3. Queue shifted (done/noshow) — recompute everyone else's reminders
+    if (before && before.status === "waiting" && (after.status === "done" || after.status === "noshow")) {
+      await rescheduleAllWaitingForDate(clinicId, after.date);
+    }
+
+    // 4. Prescription available
+    if (before && !before.prescriptionUrl && after.prescriptionUrl && !after.prescriptionNotifSent && after.fcmToken) {
+      await messaging.send({
+        token: after.fcmToken,
+        notification: {
+          title: "📋 Prescription Available",
+          body: `Your prescription from Dr. ${doctorName} is now available in DocQue.`,
+        },
+        data: { type: "prescription_available", clinicId, bookingId },
+        android: { priority: "high", notification: { sound: "default", channelId: "appointment_updates" } },
+        apns: { payload: { aps: { sound: "default" } } },
+      });
+      await bookingRef.update({ prescriptionNotifSent: true });
+    }
+
+    return null;
+  }
+);
+
+// Invoked by Cloud Tasks at the scheduled time.
+exports.sendScheduledReminder = onRequest({ region: REGION }, async (req, res) => {
+  const { clinicId, bookingId, reminderType } = req.body;
+  const bookingRef = db.collection("clinic").doc(clinicId).collection("bookings").doc(bookingId);
+  const doc = await bookingRef.get();
+  if (!doc.exists) return res.status(200).send("gone");
+
+  const data = doc.data();
+  if (data.status !== "waiting") return res.status(200).send("no longer waiting");
+
+  const flagField = reminderType === "1hr" ? "reminder1hrSent" : "reminder5minSent";
+  if (data[flagField]) return res.status(200).send("already sent");
+  if (!data.fcmToken) return res.status(200).send("no token");
+
+  const clinicDoc = await db.collection("clinic").doc(clinicId).get();
+  const doctorName = clinicDoc.data()?.doctor ?? "your doctor";
+
+  const title = reminderType === "1hr" ? "⏰ Appointment Reminder" : "🔔 Appointment Starting Soon";
+  const body = reminderType === "1hr"
+    ? `Your appointment with Dr. ${doctorName} is in 1 hour.`
+    : `Your appointment with Dr. ${doctorName} starts in 5 minutes. Please get ready.`;
+
+  await messaging.send({
+    token: data.fcmToken,
+    notification: { title, body },
+    data: { type: "reminder", clinicId, bookingId },
+    android: { priority: "high", notification: { sound: "default", channelId: "appointment_updates" } },
+    apns: { payload: { aps: { sound: "default" } } },
+  });
+
+  await bookingRef.update({ [flagField]: true });
+  res.status(200).send("sent");
+});
