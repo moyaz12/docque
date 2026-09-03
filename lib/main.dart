@@ -62,7 +62,7 @@ Future<void> _setupNotifications() async {
     ),
     onDidReceiveNotificationResponse: (response) {
       _handleNotificationTap();
-    },
+    }, 
   );
 
   FirebaseMessaging.onMessage.listen((message) {
