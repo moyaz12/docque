@@ -11,19 +11,49 @@ class ForceUpdateScreen extends StatelessWidget {
     required this.playStoreUrl,
   });
 
-  Future<void> _openPlayStore(BuildContext context) async {
-    final uri = Uri.parse(playStoreUrl);
+  Future<void> _openStore(BuildContext context) async {
+    final url = playStoreUrl.trim();
+    if (url.isEmpty) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Update link is unavailable. Please update DocQue from the store.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+
+    final uri = Uri.tryParse(url);
+    if (uri == null) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Could not open the store. Please update DocQue manually.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+
     bool launched = false;
     try {
       launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {
       launched = false;
     }
+
     if (!launched && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-            content: Text(
-                'Could not open the Play Store. Please update DocQue manually.')),
+          content: Text(
+            'Could not open the store. Please update DocQue manually.',
+          ),
+        ),
       );
     }
   }
@@ -50,31 +80,38 @@ class ForceUpdateScreen extends StatelessWidget {
                       borderRadius: BorderRadius.circular(24),
                     ),
                     child: const Center(
-                      child: Icon(Icons.system_update,
-                          color: Color(0xFF008B8B), size: 44),
+                      child: Icon(
+                        Icons.system_update,
+                        color: Color(0xFF008B8B),
+                        size: 44,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 24),
                   const Text(
                     'Update Required',
                     style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 26,
-                        fontWeight: FontWeight.bold),
+                      color: Colors.white,
+                      fontSize: 26,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                   const SizedBox(height: 12),
                   Text(
                     message,
                     textAlign: TextAlign.center,
                     style: const TextStyle(
-                        color: Colors.white70, fontSize: 15, height: 1.5),
+                      color: Colors.white70,
+                      fontSize: 15,
+                      height: 1.5,
+                    ),
                   ),
                   const SizedBox(height: 32),
                   SizedBox(
                     width: double.infinity,
                     height: 56,
                     child: ElevatedButton(
-                      onPressed: () => _openPlayStore(context),
+                      onPressed: () => _openStore(context),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: Colors.white,
                         foregroundColor: const Color(0xFF008B8B),
@@ -82,9 +119,13 @@ class ForceUpdateScreen extends StatelessWidget {
                           borderRadius: BorderRadius.circular(12),
                         ),
                       ),
-                      child: const Text('Update Now',
-                          style: TextStyle(
-                              fontSize: 18, fontWeight: FontWeight.bold)),
+                      child: const Text(
+                        'Update Now',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
                     ),
                   ),
                 ],

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:intl/intl.dart';
 import 'booking_screen.dart';
 import 'token_screen.dart';
 
@@ -39,25 +39,7 @@ class ClinicScreen extends StatefulWidget {
 }
 
 class _ClinicScreenState extends State<ClinicScreen> {
-  int? _myToken;
-  String? _myDate;
-  String _myClinicId = '';
-
-  @override
-  void initState() {
-    super.initState();
-    _loadBookingState();
-  }
-
-  Future<void> _loadBookingState() async {
-    final prefs = await SharedPreferences.getInstance();
-    if (!mounted) return;
-    setState(() {
-      _myToken = prefs.getInt('myToken');
-      _myDate = prefs.getString('myDate');
-      _myClinicId = prefs.getString('myClinicId') ?? '';
-    });
-  }
+  String get _today => DateFormat('yyyy-MM-dd').format(DateTime.now());
 
   String _initials(String value) {
     final trimmed = value.trim();
@@ -67,11 +49,19 @@ class _ClinicScreenState extends State<ClinicScreen> {
     return (parts[0].substring(0, 1) + parts[1].substring(0, 1)).toUpperCase();
   }
 
+  String _formatHour(int hour) {
+    final h = hour % 24;
+    final period = h >= 12 ? 'PM' : 'AM';
+    final display = h == 0 ? 12 : (h > 12 ? h - 12 : h);
+    return '$display:00 $period';
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final scaffoldBg = isDark ? theme.scaffoldBackgroundColor : const Color(0xFFF4F6FA);
+    final scaffoldBg =
+        isDark ? theme.scaffoldBackgroundColor : const Color(0xFFF4F6FA);
     final cardColor = theme.cardColor;
     final textColor = theme.colorScheme.onSurface;
     final subTextColor = isDark ? Colors.grey.shade400 : Colors.grey.shade600;
@@ -80,12 +70,10 @@ class _ClinicScreenState extends State<ClinicScreen> {
         ? Colors.black.withValues(alpha: 0.4)
         : Colors.black.withValues(alpha: 0.05);
 
-    final today = DateTime.now().toString().substring(0, 10);
-    final hasBooking = _myToken != null &&
-        _myDate == today &&
-        _myClinicId == widget.clinicId;
+    final today = _today;
     final now = DateTime.now();
-    final isClosed = now.hour < widget.openHour || now.hour >= widget.closeHour;
+    final isClosed =
+        now.hour < widget.openHour || now.hour >= widget.closeHour;
 
     return Scaffold(
       backgroundColor: scaffoldBg,
@@ -136,11 +124,14 @@ class _ClinicScreenState extends State<ClinicScreen> {
                                 Icon(Icons.circle,
                                     color: Colors.redAccent, size: 8),
                                 SizedBox(width: 6),
-                                Text('Closed',
-                                    style: TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold)),
+                                Text(
+                                  'Closed',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
                               ],
                             ),
                           ),
@@ -160,13 +151,16 @@ class _ClinicScreenState extends State<ClinicScreen> {
                           ),
                           child: Center(
                             child: Text(
-                              _initials(widget.doctorName.isNotEmpty
-                                  ? widget.doctorName
-                                  : widget.clinicName),
+                              _initials(
+                                widget.doctorName.isNotEmpty
+                                    ? widget.doctorName
+                                    : widget.clinicName,
+                              ),
                               style: const TextStyle(
-                                  color: _kPrimary,
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.bold),
+                                color: _kPrimary,
+                                fontSize: 20,
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                           ),
                         ),
@@ -175,17 +169,24 @@ class _ClinicScreenState extends State<ClinicScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(widget.clinicName,
-                                  style: const TextStyle(
-                                      fontSize: 21,
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.white)),
+                              Text(
+                                widget.clinicName,
+                                style: const TextStyle(
+                                  fontSize: 21,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.white,
+                                ),
+                              ),
                               const SizedBox(height: 2),
-                              Text(widget.doctorName,
-                                  style: const TextStyle(
-                                      fontSize: 14.5, color: Colors.white),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis),
+                              Text(
+                                widget.doctorName,
+                                style: const TextStyle(
+                                  fontSize: 14.5,
+                                  color: Colors.white,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                               if (widget.specialty.isNotEmpty)
                                 Padding(
                                   padding: const EdgeInsets.only(top: 6),
@@ -197,11 +198,14 @@ class _ClinicScreenState extends State<ClinicScreen> {
                                           Colors.white.withValues(alpha: 0.15),
                                       borderRadius: BorderRadius.circular(6),
                                     ),
-                                    child: Text(widget.specialty,
-                                        style: const TextStyle(
-                                            fontSize: 11.5,
-                                            color: Colors.white,
-                                            fontWeight: FontWeight.w500)),
+                                    child: Text(
+                                      widget.specialty,
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
                                   ),
                                 ),
                             ],
@@ -216,19 +220,23 @@ class _ClinicScreenState extends State<ClinicScreen> {
                             color: Colors.white70, size: 16),
                         const SizedBox(width: 4),
                         Expanded(
-                          child: Text(widget.location,
-                              style: const TextStyle(
-                                  color: Colors.white70, fontSize: 13),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis),
+                          child: Text(
+                            widget.location,
+                            style: const TextStyle(
+                                color: Colors.white70, fontSize: 13),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                         const SizedBox(width: 12),
                         const Icon(Icons.access_time,
                             color: Colors.white70, size: 16),
                         const SizedBox(width: 4),
-                        Text(widget.timing,
-                            style: const TextStyle(
-                                color: Colors.white70, fontSize: 13)),
+                        Text(
+                          widget.timing,
+                          style: const TextStyle(
+                              color: Colors.white70, fontSize: 13),
+                        ),
                       ],
                     ),
                   ],
@@ -258,11 +266,12 @@ class _ClinicScreenState extends State<ClinicScreen> {
                             const SizedBox(width: 12),
                             Expanded(
                               child: Text(
-                                'Clinic is currently closed. Opens at ${widget.openHour}:00',
+                                'Clinic is currently closed. Opens at ${_formatHour(widget.openHour)}',
                                 style: TextStyle(
-                                    color: Colors.red.shade700,
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 13),
+                                  color: Colors.red.shade700,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 13,
+                                ),
                               ),
                             ),
                           ],
@@ -294,10 +303,15 @@ class _ClinicScreenState extends State<ClinicScreen> {
                                 Icon(Icons.wifi_off,
                                     color: Colors.red.shade600),
                                 const SizedBox(width: 12),
-                                Text('No internet connection',
+                                Expanded(
+                                  child: Text(
+                                    'Unable to load queue. Check your connection.',
                                     style: TextStyle(
-                                        color: Colors.red.shade700,
-                                        fontWeight: FontWeight.w600)),
+                                      color: Colors.red.shade700,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
                               ],
                             ),
                           );
@@ -309,8 +323,6 @@ class _ClinicScreenState extends State<ClinicScreen> {
                             .where((b) => b['status'] == 'done')
                             .length;
 
-                        // "Now serving" derives from the lowest waiting
-                        // token, so cancellations/no-shows don't break it.
                         final waitingTokens = allBookings
                             .where((b) => b['status'] == 'waiting')
                             .map((b) => b['token'] as int)
@@ -342,11 +354,14 @@ class _ClinicScreenState extends State<ClinicScreen> {
                                   const Icon(Icons.groups_outlined,
                                       color: _kPrimary, size: 18),
                                   const SizedBox(width: 8),
-                                  Text('Live Queue',
-                                      style: TextStyle(
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.bold,
-                                          color: textColor)),
+                                  Text(
+                                    'Live Queue',
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.bold,
+                                      color: textColor,
+                                    ),
+                                  ),
                                 ],
                               ),
                               const SizedBox(height: 18),
@@ -357,17 +372,22 @@ class _ClinicScreenState extends State<ClinicScreen> {
                                   Column(
                                     children: [
                                       Text(
-                                          allBookings.isEmpty
-                                              ? '-'
-                                              : '$currentToken',
-                                          style: const TextStyle(
-                                              fontSize: 34,
-                                              fontWeight: FontWeight.bold,
-                                              color: _kPrimary)),
-                                      Text('Now Serving',
-                                          style: TextStyle(
-                                              color: subTextColor,
-                                              fontSize: 12.5)),
+                                        allBookings.isEmpty
+                                            ? '-'
+                                            : '$currentToken',
+                                        style: const TextStyle(
+                                          fontSize: 34,
+                                          fontWeight: FontWeight.bold,
+                                          color: _kPrimary,
+                                        ),
+                                      ),
+                                      Text(
+                                        'Now Serving',
+                                        style: TextStyle(
+                                          color: subTextColor,
+                                          fontSize: 12.5,
+                                        ),
+                                      ),
                                     ],
                                   ),
                                   Container(
@@ -376,15 +396,21 @@ class _ClinicScreenState extends State<ClinicScreen> {
                                       color: dividerColor),
                                   Column(
                                     children: [
-                                      Text('$waitingCount',
-                                          style: const TextStyle(
-                                              fontSize: 34,
-                                              fontWeight: FontWeight.bold,
-                                              color: Colors.orange)),
-                                      Text('Waiting',
-                                          style: TextStyle(
-                                              color: subTextColor,
-                                              fontSize: 12.5)),
+                                      Text(
+                                        '$waitingCount',
+                                        style: const TextStyle(
+                                          fontSize: 34,
+                                          fontWeight: FontWeight.bold,
+                                          color: Colors.orange,
+                                        ),
+                                      ),
+                                      Text(
+                                        'Waiting',
+                                        style: TextStyle(
+                                          color: subTextColor,
+                                          fontSize: 12.5,
+                                        ),
+                                      ),
                                     ],
                                   ),
                                   Container(
@@ -393,15 +419,21 @@ class _ClinicScreenState extends State<ClinicScreen> {
                                       color: dividerColor),
                                   Column(
                                     children: [
-                                      Text('~${waitingCount * 10}+ min',
-                                          style: const TextStyle(
-                                              fontSize: 24,
-                                              fontWeight: FontWeight.bold,
-                                              color: Colors.green)),
-                                      Text('Est. Wait',
-                                          style: TextStyle(
-                                              color: subTextColor,
-                                              fontSize: 12.5)),
+                                      Text(
+                                        '~${waitingCount * 10}+ min',
+                                        style: const TextStyle(
+                                          fontSize: 24,
+                                          fontWeight: FontWeight.bold,
+                                          color: Colors.green,
+                                        ),
+                                      ),
+                                      Text(
+                                        'Est. Wait',
+                                        style: TextStyle(
+                                          color: subTextColor,
+                                          fontSize: 12.5,
+                                        ),
+                                      ),
                                     ],
                                   ),
                                 ],
@@ -413,104 +445,163 @@ class _ClinicScreenState extends State<ClinicScreen> {
                     ),
                     const SizedBox(height: 16),
 
-                    if (hasBooking)
-                      GestureDetector(
-                        onTap: () {
+                    // Your bookings today (family phone can have several)
+                    StreamBuilder<QuerySnapshot>(
+                      stream: FirebaseFirestore.instance
+                          .collection('clinic')
+                          .doc(widget.clinicId)
+                          .collection('bookings')
+                          .where('date', isEqualTo: today)
+                          .where('phone', isEqualTo: widget.phone)
+                          .where('status', isEqualTo: 'waiting')
+                          .snapshots(),
+                      builder: (context, snapshot) {
+                        if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+                          return const SizedBox.shrink();
+                        }
+
+                        final myBookings = snapshot.data!.docs;
+
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                myBookings.length > 1
+                                    ? 'Your bookings today'
+                                    : 'Your booking today',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: subTextColor,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              ...myBookings.map((doc) {
+                                final data = doc.data() as Map;
+                                final token = data['token'] as int;
+                                final name =
+                                    data['name'] as String? ?? 'Patient';
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: GestureDetector(
+                                    onTap: () {
+                                      Navigator.push(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (_) => TokenScreen(
+                                            yourToken: token,
+                                            clinicId: widget.clinicId,
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                    child: Container(
+                                      width: double.infinity,
+                                      padding: const EdgeInsets.all(16),
+                                      decoration: BoxDecoration(
+                                        color: Colors.green.shade600,
+                                        borderRadius:
+                                            BorderRadius.circular(14),
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: Colors.green.shade600
+                                                .withValues(alpha: 0.25),
+                                            blurRadius: 12,
+                                            offset: const Offset(0, 4),
+                                          ),
+                                        ],
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          const Icon(
+                                            Icons.confirmation_number,
+                                            color: Colors.white,
+                                          ),
+                                          const SizedBox(width: 12),
+                                          Expanded(
+                                            child: Text(
+                                              '$name — Token #$token — Track Queue',
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          const Icon(
+                                            Icons.arrow_forward_ios,
+                                            color: Colors.white,
+                                            size: 16,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              }),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+
+                    // Always available — shared phones can book multiple people
+                    SizedBox(
+                      width: double.infinity,
+                      height: 56,
+                      child: ElevatedButton.icon(
+                        onPressed: () {
+                          final hour = DateTime.now().hour;
+
+                          if (hour < widget.openHour ||
+                              hour >= widget.closeHour) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Clinic is closed. Booking available '
+                                  '${_formatHour(widget.openHour)} – ${_formatHour(widget.closeHour)}',
+                                ),
+                              ),
+                            );
+                            return;
+                          }
+
                           Navigator.push(
                             context,
                             MaterialPageRoute(
-                              builder: (_) => TokenScreen(
-                                yourToken: _myToken!,
+                              builder: (_) => BookingScreen(
+                                phone: widget.phone,
                                 clinicId: widget.clinicId,
+                                clinicName: widget.clinicName,
+                                doctorName: widget.doctorName,
+                                specialty: widget.specialty,
+                                consultationFee: widget.consultationFee,
+                                bookingFee: widget.bookingFee,
                               ),
                             ),
-                          ).then((_) => _loadBookingState());
+                          );
                         },
-                        child: Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: Colors.green.shade600,
+                        icon: const Icon(Icons.add),
+                        label: const Text(
+                          'Book Appointment',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: _kPrimary,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14),
-                            boxShadow: [
-                              BoxShadow(
-                                color:
-                                    Colors.green.shade600.withValues(alpha: 0.25),
-                                blurRadius: 12,
-                                offset: const Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.confirmation_number,
-                                  color: Colors.white),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Text(
-                                  'Your token today: #$_myToken — Track Queue',
-                                  style: const TextStyle(
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.bold),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              const Icon(Icons.arrow_forward_ios,
-                                  color: Colors.white, size: 16),
-                            ],
                           ),
                         ),
                       ),
-
-                    if (!hasBooking)
-                      SizedBox(
-                        width: double.infinity,
-                        height: 56,
-                        child: ElevatedButton.icon(
-                          onPressed: () {
-                            final hour = now.hour;
-
-                            if (hour < widget.openHour ||
-                                hour >= widget.closeHour) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                    content: Text(
-                                        'Clinic is closed. Booking available ${widget.openHour}:00 AM - ${widget.closeHour > 12 ? widget.closeHour - 12 : widget.closeHour}:00 PM')),
-                              );
-                              return;
-                            }
-
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => BookingScreen(
-                                  phone: widget.phone,
-                                  clinicId: widget.clinicId,
-                                  clinicName: widget.clinicName,
-                                  doctorName: widget.doctorName,
-                                  specialty: widget.specialty,
-                                  consultationFee: widget.consultationFee,
-                                  bookingFee: widget.bookingFee,
-                                ),
-                              ),
-                            ).then((_) => _loadBookingState());
-                          },
-                          icon: const Icon(Icons.add),
-                          label: const Text('Book Appointment',
-                              style: TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.bold)),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: _kPrimary,
-                            foregroundColor: Colors.white,
-                            elevation: 0,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                          ),
-                        ),
-                      ),
+                    ),
                   ],
                 ),
               ),

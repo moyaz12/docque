@@ -15,14 +15,29 @@ const List<Map<String, dynamic>> _kSpecialtyFilters = [
   {'label': 'Ortho', 'icon': Icons.accessibility_new_outlined},
 ];
 
+/// Maps each quick-filter chip to keywords that may appear in a clinic's
+/// `specialty` field. Matching is case-insensitive.
+const Map<String, List<String>> _kSpecialtyKeywords = {
+  'General': [
+    'general',
+    'physician',
+    'family medicine',
+    'internal medicine',
+    'gp',
+  ],
+  'Dental': ['dental', 'dentist', 'orthodont', 'oral'],
+  'Skin': ['skin', 'dermat'],
+  'Eye': ['eye', 'ophthalm', 'optometr'],
+  'Child': ['child', 'pediatric', 'paediatric', 'pedo'],
+  // Not just "ortho" — that would also match orthodontist (dental).
+  'Ortho': ['orthoped', 'orthopaed'],
+};
+
 class HomeScreen extends StatefulWidget {
   final String phone;
 
-  /// Called when the profile avatar is tapped. When provided (i.e. when
-  /// HomeScreen is hosted as a tab inside MainNavigationScreen), tapping
-  /// the avatar switches to the Profile tab instead of pushing a new
-  /// screen, avoiding a duplicate navigation path. If null, falls back
-  /// to pushing ProfileScreen directly (kept for backward compatibility).
+  /// When provided (tab inside MainNavigationScreen), switches to Profile
+  /// tab instead of pushing a new screen.
   final VoidCallback? onProfileTap;
 
   const HomeScreen({super.key, required this.phone, this.onProfileTap});
@@ -71,9 +86,8 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final scaffoldBg = isDark
-        ? theme.scaffoldBackgroundColor
-        : const Color(0xFFF4F6FA);
+    final scaffoldBg =
+        isDark ? theme.scaffoldBackgroundColor : const Color(0xFFF4F6FA);
     final cardColor = theme.cardColor;
     final textColor = theme.colorScheme.onSurface;
     final subTextColor = isDark ? Colors.grey.shade400 : Colors.grey.shade600;
@@ -144,8 +158,6 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                     const SizedBox(height: 20),
-
-                    // Floating search bar
                     Container(
                       decoration: BoxDecoration(
                         color: cardColor,
@@ -166,17 +178,13 @@ class _HomeScreenState extends State<HomeScreen> {
                         decoration: InputDecoration(
                           hintText: 'Search clinics, doctors, specialty...',
                           hintStyle: TextStyle(color: subTextColor),
-                          prefixIcon: const Icon(
-                            Icons.search,
-                            color: _kPrimary,
-                          ),
+                          prefixIcon:
+                              const Icon(Icons.search, color: _kPrimary),
                           suffixIcon: _searchQuery.isEmpty
                               ? null
                               : IconButton(
-                                  icon: const Icon(
-                                    Icons.clear,
-                                    color: Colors.grey,
-                                  ),
+                                  icon: const Icon(Icons.clear,
+                                      color: Colors.grey),
                                   onPressed: () {
                                     _searchController.clear();
                                     setState(() => _searchQuery = '');
@@ -184,9 +192,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ),
                           filled: true,
                           fillColor: cardColor,
-                          contentPadding: const EdgeInsets.symmetric(
-                            vertical: 14,
-                          ),
+                          contentPadding:
+                              const EdgeInsets.symmetric(vertical: 14),
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(14),
                             borderSide: BorderSide.none,
@@ -223,9 +230,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     return GestureDetector(
                       onTap: () {
                         setState(() {
-                          _activeFilter = label;
-                          _searchQuery = label == 'All' ? '' : label;
-                          _searchController.text = _searchQuery;
+                          _activeFilter = isActive ? 'All' : label;
                         });
                       },
                       child: Column(
@@ -234,10 +239,16 @@ class _HomeScreenState extends State<HomeScreen> {
                             width: 52,
                             height: 52,
                             decoration: BoxDecoration(
-                              color: isActive
-                                  ? _kPrimary
-                                  : _kPrimary.withValues(alpha: 0.08),
+                              color:
+                                  isActive ? _kPrimary : Colors.transparent,
                               borderRadius: BorderRadius.circular(16),
+                              border: isActive
+                                  ? null
+                                  : Border.all(
+                                      color: isDark
+                                          ? Colors.grey.shade700
+                                          : Colors.grey.shade300,
+                                    ),
                             ),
                             child: Icon(
                               item['icon'] as IconData,
@@ -246,18 +257,18 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                           ),
                           const SizedBox(height: 6),
-Text(
-  label,
-  maxLines: 1,
-  overflow: TextOverflow.ellipsis,
-  style: TextStyle(
-    fontSize: 12,
-    fontWeight: isActive
-        ? FontWeight.bold
-        : FontWeight.w500,
-    color: isActive ? _kPrimary : chipTextColor,
-  ),
-),
+                          Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: isActive
+                                  ? FontWeight.bold
+                                  : FontWeight.w500,
+                              color: isActive ? _kPrimary : chipTextColor,
+                            ),
+                          ),
                         ],
                       ),
                     );
@@ -270,7 +281,9 @@ Text(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
                 child: Text(
-                  _searchQuery.isEmpty ? 'Nearby Clinics' : 'Search Results',
+                  (_searchQuery.isEmpty && _activeFilter == 'All')
+                      ? 'Nearby Clinics'
+                      : 'Search Results',
                   style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.bold,
@@ -296,8 +309,9 @@ Text(
                           Icon(Icons.wifi_off, color: Colors.grey, size: 48),
                           SizedBox(height: 16),
                           Text(
-                            'No internet connection',
+                            'Unable to load clinics. Check your connection.',
                             style: TextStyle(color: Colors.grey, fontSize: 16),
+                            textAlign: TextAlign.center,
                           ),
                         ],
                       ),
@@ -312,28 +326,37 @@ Text(
 
                 final allClinics = snapshot.data!.docs;
                 final query = _searchQuery.trim().toLowerCase();
-                final filteredClinics = query.isEmpty
-                    ? allClinics
-                    : allClinics.where((clinic) {
-                        final name = (clinic['name'] ?? '')
-                            .toString()
-                            .toLowerCase();
-                        final doctor = (clinic['doctor'] ?? '')
-                            .toString()
-                            .toLowerCase();
-                        final specialty = (clinic['specialty'] ?? '')
-                            .toString()
-                            .toLowerCase();
-                        final location = (clinic['location'] ?? '')
-                            .toString()
-                            .toLowerCase();
-                        return name.contains(query) ||
-                            doctor.contains(query) ||
-                            specialty.contains(query) ||
-                            location.contains(query);
-                      }).toList();
+                final activeKeywords = _kSpecialtyKeywords[_activeFilter];
+
+                final filteredClinics = allClinics.where((clinic) {
+                  final name =
+                      (clinic['name'] ?? '').toString().toLowerCase();
+                  final doctor =
+                      (clinic['doctor'] ?? '').toString().toLowerCase();
+                  final specialty =
+                      (clinic['specialty'] ?? '').toString().toLowerCase();
+                  final location =
+                      (clinic['location'] ?? '').toString().toLowerCase();
+
+                  final matchesText = query.isEmpty ||
+                      name.contains(query) ||
+                      doctor.contains(query) ||
+                      specialty.contains(query) ||
+                      location.contains(query);
+
+                  final matchesFilter = activeKeywords == null ||
+                      activeKeywords.any((kw) => specialty.contains(kw));
+
+                  return matchesText && matchesFilter;
+                }).toList();
 
                 if (filteredClinics.isEmpty) {
+                  final emptyMessage = query.isNotEmpty
+                      ? 'No results for "$_searchQuery"'
+                      : (_activeFilter != 'All'
+                          ? 'No clinics for $_activeFilter'
+                          : 'No clinics available');
+
                   return SliverFillRemaining(
                     child: Center(
                       child: Column(
@@ -346,13 +369,12 @@ Text(
                           ),
                           const SizedBox(height: 16),
                           Text(
-                            query.isEmpty
-                                ? 'No clinics available'
-                                : 'No results for "$_searchQuery"',
+                            emptyMessage,
                             style: const TextStyle(
                               color: Colors.grey,
                               fontSize: 16,
                             ),
+                            textAlign: TextAlign.center,
                           ),
                         ],
                       ),
@@ -363,48 +385,58 @@ Text(
                 return SliverPadding(
                   padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
                   sliver: SliverList(
-                    delegate: SliverChildBuilderDelegate((context, index) {
-                      final clinic = filteredClinics[index];
-                      final openHour = (clinic['openHour'] ?? 9) as int;
-                      final closeHour = (clinic['closeHour'] ?? 18) as int;
-                      final clinicData = clinic.data() as Map<String, dynamic>;
-                      final consultationFee =
-                          (clinicData['consultationFee'] ?? 0) as num;
-                      final bookingFee =
-                          (clinicData['bookingFee'] ?? 0) as num;
-                      return _ClinicCard(
-                        name: clinic['name'] ?? '',
-                        doctor: clinic['doctor'] ?? '',
-                        specialty: clinic['specialty'] ?? '',
-                        location: clinic['location'] ?? '',
-                        timing: clinic['timing'] ?? '',
-                        isOpen: _isOpenNow(openHour, closeHour),
-                        cardColor: cardColor,
-                        textColor: textColor,
-                        subTextColor: subTextColor,
-                        shadowColor: shadowColor,
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => ClinicScreen(
-                                phone: widget.phone,
-                                clinicName: clinic['name'] ?? '',
-                                doctorName: clinic['doctor'] ?? '',
-                                specialty: clinic['specialty'] ?? '',
-                                location: clinic['location'] ?? '',
-                                timing: clinic['timing'] ?? '',
-                                clinicId: clinic.id,
-                                openHour: openHour,
-                                closeHour: closeHour,
-                                consultationFee: consultationFee.toInt(),
-                                bookingFee: bookingFee.toInt(),
+                    delegate: SliverChildBuilderDelegate(
+                      (context, index) {
+                        final clinic = filteredClinics[index];
+                        // Firestore preserves whatever numeric type was
+                        // written (int or double), so cast via `num` first
+                        // rather than straight to `int` — a doc saved with
+                        // e.g. openHour: 9.0 would otherwise throw here.
+                        final openHour =
+                            ((clinic['openHour'] ?? 9) as num).toInt();
+                        final closeHour =
+                            ((clinic['closeHour'] ?? 18) as num).toInt();
+                        final clinicData =
+                            (clinic.data() as Map<String, dynamic>?) ?? {};
+                        final consultationFee =
+                            (clinicData['consultationFee'] ?? 0) as num;
+                        final bookingFee =
+                            (clinicData['bookingFee'] ?? 0) as num;
+                        return _ClinicCard(
+                          name: clinic['name'] ?? '',
+                          doctor: clinic['doctor'] ?? '',
+                          specialty: clinic['specialty'] ?? '',
+                          location: clinic['location'] ?? '',
+                          timing: clinic['timing'] ?? '',
+                          isOpen: _isOpenNow(openHour, closeHour),
+                          cardColor: cardColor,
+                          textColor: textColor,
+                          subTextColor: subTextColor,
+                          shadowColor: shadowColor,
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => ClinicScreen(
+                                  phone: widget.phone,
+                                  clinicName: clinic['name'] ?? '',
+                                  doctorName: clinic['doctor'] ?? '',
+                                  specialty: clinic['specialty'] ?? '',
+                                  location: clinic['location'] ?? '',
+                                  timing: clinic['timing'] ?? '',
+                                  clinicId: clinic.id,
+                                  openHour: openHour,
+                                  closeHour: closeHour,
+                                  consultationFee: consultationFee.toInt(),
+                                  bookingFee: bookingFee.toInt(),
+                                ),
                               ),
-                            ),
-                          );
-                        },
-                      );
-                    }, childCount: filteredClinics.length),
+                            );
+                          },
+                        );
+                      },
+                      childCount: filteredClinics.length,
+                    ),
                   ),
                 );
               },
@@ -465,11 +497,14 @@ class _ClinicCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: cardColor,
           borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: isDark ? Colors.grey.shade800 : Colors.grey.shade200,
+          ),
           boxShadow: [
             BoxShadow(
               color: shadowColor,
-              blurRadius: 12,
-              offset: const Offset(0, 4),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
             ),
           ],
         ),
@@ -547,10 +582,8 @@ class _ClinicCard extends StatelessWidget {
                   ),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
                     color: isOpen
                         ? Colors.green.withValues(alpha: 0.1)

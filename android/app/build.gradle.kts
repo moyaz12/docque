@@ -10,6 +10,7 @@ plugins {
 
 val keystorePropertiesFile = rootProject.file("app/key.properties")
 val keystoreProperties = Properties()
+
 if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(keystorePropertiesFile.inputStream())
 }
@@ -20,16 +21,16 @@ android {
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-
+    isCoreLibraryDesugaringEnabled = true
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
     defaultConfig {
         applicationId = "com.docqueue.app"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
-       versionCode = 23
-versionName = "1.0.9"
+        versionCode = 26
+        versionName = "1.0.9"
     }
 
     buildTypes {
@@ -46,6 +47,10 @@ versionName = "1.0.9"
             }
         }
     }
+}
+
+dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }
 
 kotlin {

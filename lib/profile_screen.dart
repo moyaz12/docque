@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,9 +14,8 @@ class ProfileScreen extends StatefulWidget {
 
   /// When true, ProfileScreen renders without its own Scaffold/AppBar so
   /// it can sit as a page inside MainNavigationScreen's PageView (used as
-  /// the Profile tab). When false (default), it behaves exactly as
-  /// before — a standalone pushed screen with a back arrow — kept for
-  /// backward compatibility with any existing navigation routes.
+  /// the Profile tab). When false (default), it behaves as a standalone
+  /// pushed screen with a back arrow.
   final bool embedded;
 
   const ProfileScreen({
@@ -38,11 +38,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _loadName() async {
-    final prefs = await SharedPreferences.getInstance();
-    if (!mounted) return;
-    setState(() {
-      _name = prefs.getString('myName');
-    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      setState(() => _name = prefs.getString('myName'));
+    } catch (e) {
+      debugPrint('[ProfileScreen] loadName failed: $e');
+    }
   }
 
   void _editName() {
@@ -73,19 +75,29 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 );
                 return;
               }
-              final prefs = await SharedPreferences.getInstance();
-              await prefs.setString('myName', newName);
-              if (!mounted) return;
-              setState(() => _name = newName);
-              if (!context.mounted) return;
-              Navigator.pop(context);
+              try {
+                final prefs = await SharedPreferences.getInstance();
+                await prefs.setString('myName', newName);
+                if (!mounted) return;
+                setState(() => _name = newName);
+                if (!context.mounted) return;
+                Navigator.pop(context);
+              } catch (e) {
+                debugPrint('[ProfileScreen] save name failed: $e');
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Could not save name. Please try again.'),
+                  ),
+                );
+              }
             },
             style: ElevatedButton.styleFrom(backgroundColor: _kPrimary),
             child: const Text('Save', style: TextStyle(color: Colors.white)),
           ),
         ],
       ),
-    );
+    ).whenComplete(controller.dispose);
   }
 
   void _requestDeletion() {
@@ -105,16 +117,28 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
           ElevatedButton(
             onPressed: () async {
-              await Clipboard.setData(const ClipboardData(text: email));
-              if (!context.mounted) return;
-              Navigator.pop(context);
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Email address copied')),
-              );
+              try {
+                await Clipboard.setData(const ClipboardData(text: email));
+                if (!context.mounted) return;
+                Navigator.pop(context);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Email address copied')),
+                );
+              } catch (e) {
+                debugPrint('[ProfileScreen] copy email failed: $e');
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Could not copy email. Please try again.'),
+                  ),
+                );
+              }
             },
             style: ElevatedButton.styleFrom(backgroundColor: _kPrimary),
-            child:
-                const Text('Copy Email', style: TextStyle(color: Colors.white)),
+            child: const Text(
+              'Copy Email',
+              style: TextStyle(color: Colors.white),
+            ),
           ),
         ],
       ),
@@ -134,9 +158,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
           ElevatedButton(
             onPressed: () async {
-              await FirebaseAuth.instance.signOut();
-              final prefs = await SharedPreferences.getInstance();
-              await prefs.clear();
+              try {
+                await FirebaseAuth.instance.signOut();
+                final prefs = await SharedPreferences.getInstance();
+                // Preserve dark-mode preference across logout.
+                final wasDarkMode = prefs.getBool('isDarkMode');
+                await prefs.clear();
+                if (wasDarkMode != null) {
+                  await prefs.setBool('isDarkMode', wasDarkMode);
+                }
+              } catch (e) {
+                debugPrint('[ProfileScreen] logout failed: $e');
+                if (!context.mounted) return;
+                Navigator.pop(context);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Logout failed. Please try again.'),
+                  ),
+                );
+                return;
+              }
               if (!context.mounted) return;
               Navigator.pushAndRemoveUntil(
                 context,
@@ -145,8 +186,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
               );
             },
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-            child:
-                const Text('Logout', style: TextStyle(color: Colors.white)),
+            child: const Text(
+              'Logout',
+              style: TextStyle(color: Colors.white),
+            ),
           ),
         ],
       ),
@@ -185,7 +228,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final dividerColor = isDark ? Colors.grey.shade800 : Colors.grey.shade200;
 
     final body = SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(24, widget.embedded ? 24 : 24, 24, 24),
+      padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -204,21 +247,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     Text(
                       (_name == null || _name!.isEmpty) ? 'Patient' : _name!,
                       style: TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.bold,
-                          color: textColor),
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                        color: textColor,
+                      ),
                     ),
                     const SizedBox(width: 6),
                     GestureDetector(
                       onTap: _editName,
-                      child:
-                          const Icon(Icons.edit, size: 18, color: _kPrimary),
+                      child: const Icon(Icons.edit, size: 18, color: _kPrimary),
                     ),
                   ],
                 ),
                 const SizedBox(height: 4),
-                Text('+91 ${widget.phone}',
-                    style: TextStyle(fontSize: 15, color: subTextColor)),
+                Text(
+                  '+91 ${widget.phone}',
+                  style: TextStyle(fontSize: 15, color: subTextColor),
+                ),
               ],
             ),
           ),
@@ -242,27 +287,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Account Details',
-                    style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                        color: textColor)),
+                Text(
+                  'Account Details',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                    color: textColor,
+                  ),
+                ),
                 const SizedBox(height: 16),
                 _InfoRow(
-                    icon: Icons.phone,
-                    label: 'Phone',
-                    value: '+91 ${widget.phone}',
-                    textColor: textColor,
-                    subTextColor: subTextColor),
+                  icon: Icons.phone,
+                  label: 'Phone',
+                  value: '+91 ${widget.phone}',
+                  textColor: textColor,
+                  subTextColor: subTextColor,
+                ),
                 const SizedBox(height: 12),
                 _InfoRow(
-                    icon: Icons.badge_outlined,
-                    label: 'Name',
-                    value: (_name == null || _name!.isEmpty)
-                        ? 'Not set yet'
-                        : _name!,
-                    textColor: textColor,
-                    subTextColor: subTextColor),
+                  icon: Icons.badge_outlined,
+                  label: 'Name',
+                  value: (_name == null || _name!.isEmpty)
+                      ? 'Not set yet'
+                      : _name!,
+                  textColor: textColor,
+                  subTextColor: subTextColor,
+                ),
               ],
             ),
           ),
@@ -312,7 +362,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       textColor: textColor,
                       trailing: Switch(
                         value: isDarkMode,
-                        activeColor: _kPrimary,
+                        activeThumbColor: _kPrimary,
                         onChanged: (value) => toggleDarkMode(value),
                       ),
                       onTap: () => toggleDarkMode(!isDarkMode),
@@ -347,9 +397,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
             child: OutlinedButton.icon(
               onPressed: _logout,
               icon: const Icon(Icons.logout, color: Colors.red),
-              label: const Text('Logout',
-                  style: TextStyle(
-                      color: Colors.red, fontWeight: FontWeight.bold)),
+              label: const Text(
+                'Logout',
+                style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
+              ),
               style: OutlinedButton.styleFrom(
                 side: const BorderSide(color: Colors.red),
                 shape: RoundedRectangleBorder(
@@ -365,9 +416,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
             child: OutlinedButton.icon(
               onPressed: _requestDeletion,
               icon: Icon(Icons.delete_outline, color: deleteTextColor),
-              label: Text('Request Account Deletion',
-                  style: TextStyle(
-                      color: deleteTextColor, fontWeight: FontWeight.w600)),
+              label: Text(
+                'Request Account Deletion',
+                style: TextStyle(
+                  color: deleteTextColor,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
               style: OutlinedButton.styleFrom(
                 side: BorderSide(color: deleteBorderColor),
                 shape: RoundedRectangleBorder(
@@ -381,8 +436,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
 
     if (widget.embedded) {
-      // Embedded as a bottom-nav tab: no back arrow, teal rounded-bottom
-      // header (matching Home/Appointments) instead of a standard AppBar.
       return Container(
         color: scaffoldBg,
         child: SafeArea(
@@ -423,9 +476,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
           icon: const Icon(Icons.arrow_back, color: Colors.white),
           onPressed: () => Navigator.pop(context),
         ),
-        title: const Text('My Profile',
-            style:
-                TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        title: const Text(
+          'My Profile',
+          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+        ),
       ),
       body: SafeArea(child: body),
     );
@@ -458,11 +512,14 @@ class _InfoRow extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(label, style: TextStyle(fontSize: 12, color: subTextColor)),
-              Text(value,
-                  style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: textColor)),
+              Text(
+                value,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: textColor,
+                ),
+              ),
             ],
           ),
         ),

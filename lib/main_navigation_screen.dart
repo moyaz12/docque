@@ -6,11 +6,9 @@ import 'docque_bottom_nav.dart';
 
 /// Primary navigation shell for logged-in users.
 ///
-/// Replaces the old hamburger-drawer HomeScreen entry point. Hosts Home,
-/// Appointments (upcoming + history) and Profile (with Settings) as
-/// swipeable pages synced to [DocQueBottomNavigationBar], preserving each
-/// page's state via [AutomaticKeepAliveClientMixin] so screens aren't
-/// reloaded/reinitialized on every tab switch.
+/// Hosts Home, Appointments (upcoming + history) and Profile as swipeable
+/// pages synced to [DocQueBottomNavigationBar], preserving each page's
+/// state via [AutomaticKeepAliveClientMixin].
 class MainNavigationScreen extends StatefulWidget {
   final String phone;
   const MainNavigationScreen({super.key, required this.phone});
@@ -79,10 +77,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         ],
       ),
       bottomNavigationBar: DocQueBottomNavigationBar(
-  pageController: _pageController,
-  currentIndex: _currentIndex,
-  onTap: _onNavTap,
-),
+        pageController: _pageController,
+        currentIndex: _currentIndex,
+        onTap: _onNavTap,
+      ),
     );
   }
 }

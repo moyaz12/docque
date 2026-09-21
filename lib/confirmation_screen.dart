@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'token_screen.dart';
@@ -14,11 +15,45 @@ class ConfirmationScreen extends StatelessWidget {
     required this.token,
   });
 
+  Future<void> _openTokenScreen(BuildContext context) async {
+    String clinicId = '';
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      clinicId = prefs.getString('myClinicId') ?? '';
+    } catch (e) {
+      debugPrint('[ConfirmationScreen] prefs read failed: $e');
+    }
+
+    if (!context.mounted) return;
+
+    if (clinicId.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Could not open queue tracker. Please open it from the clinic screen.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => TokenScreen(
+          yourToken: token,
+          clinicId: clinicId,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final scaffoldBg = isDark ? theme.scaffoldBackgroundColor : const Color(0xFFF4F6FA);
+    final scaffoldBg =
+        isDark ? theme.scaffoldBackgroundColor : const Color(0xFFF4F6FA);
     final cardColor = theme.cardColor;
     final textColor = theme.colorScheme.onSurface;
     final subTextColor = isDark ? Colors.grey.shade400 : Colors.grey.shade600;
@@ -49,18 +84,22 @@ class ConfirmationScreen extends StatelessWidget {
                     ),
                   ],
                 ),
-                child: const Icon(Icons.check,
-                    color: Colors.white, size: 52),
+                child: const Icon(Icons.check, color: Colors.white, size: 52),
               ),
               const SizedBox(height: 24),
-              Text('Booking Confirmed!',
-                  style: TextStyle(
-                      fontSize: 26,
-                      fontWeight: FontWeight.bold,
-                      color: textColor)),
+              Text(
+                'Booking Confirmed!',
+                style: TextStyle(
+                  fontSize: 26,
+                  fontWeight: FontWeight.bold,
+                  color: textColor,
+                ),
+              ),
               const SizedBox(height: 8),
-              Text('Hi $name, your appointment is set.',
-                  style: TextStyle(fontSize: 15, color: subTextColor)),
+              Text(
+                'Hi $name, your appointment is set.',
+                style: TextStyle(fontSize: 15, color: subTextColor),
+              ),
               const SizedBox(height: 36),
               Container(
                 width: double.infinity,
@@ -78,8 +117,10 @@ class ConfirmationScreen extends StatelessWidget {
                 ),
                 child: Column(
                   children: [
-                    Text('Your Token Number',
-                        style: TextStyle(fontSize: 14.5, color: subTextColor)),
+                    Text(
+                      'Your Token Number',
+                      style: TextStyle(fontSize: 14.5, color: subTextColor),
+                    ),
                     const SizedBox(height: 8),
                     Text(
                       '#$token',
@@ -94,9 +135,13 @@ class ConfirmationScreen extends StatelessWidget {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text('Patient', style: TextStyle(color: subTextColor)),
-                        Text(name,
-                            style: TextStyle(
-                                fontWeight: FontWeight.w600, color: textColor)),
+                        Text(
+                          name,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: textColor,
+                          ),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 10),
@@ -111,11 +156,14 @@ class ConfirmationScreen extends StatelessWidget {
                             color: Colors.green.withValues(alpha: 0.1),
                             borderRadius: BorderRadius.circular(20),
                           ),
-                          child: const Text('Confirmed ✓',
-                              style: TextStyle(
-                                  color: Colors.green,
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 13)),
+                          child: const Text(
+                            'Confirmed ✓',
+                            style: TextStyle(
+                              color: Colors.green,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 13,
+                            ),
+                          ),
                         ),
                       ],
                     ),
@@ -127,19 +175,7 @@ class ConfirmationScreen extends StatelessWidget {
                 width: double.infinity,
                 height: 56,
                 child: ElevatedButton(
-                  onPressed: () async {
-                    final prefs = await SharedPreferences.getInstance();
-                    final clinicId = prefs.getString('myClinicId') ?? '';
-                    Navigator.pushReplacement(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => TokenScreen(
-                          yourToken: token,
-                          clinicId: clinicId,
-                        ),
-                      ),
-                    );
-                  },
+                  onPressed: () => _openTokenScreen(context),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: _kPrimary,
                     foregroundColor: Colors.white,
@@ -148,9 +184,10 @@ class ConfirmationScreen extends StatelessWidget {
                       borderRadius: BorderRadius.circular(14),
                     ),
                   ),
-                  child: const Text('Track Live Queue',
-                      style: TextStyle(
-                          fontSize: 17, fontWeight: FontWeight.bold)),
+                  child: const Text(
+                    'Track Live Queue',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                  ),
                 ),
               ),
               const SizedBox(height: 12),
@@ -169,11 +206,14 @@ class ConfirmationScreen extends StatelessWidget {
                       borderRadius: BorderRadius.circular(14),
                     ),
                   ),
-                  child: const Text('Back to Home',
-                      style: TextStyle(
-                          fontSize: 17,
-                          color: _kPrimary,
-                          fontWeight: FontWeight.bold)),
+                  child: const Text(
+                    'Back to Home',
+                    style: TextStyle(
+                      fontSize: 17,
+                      color: _kPrimary,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                 ),
               ),
             ],

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'privacy_policy_screen.dart';
 import 'terms_screen.dart';
 
+const _kPrimary = Color(0xFF008B8B);
+
 class AboutScreen extends StatelessWidget {
   const AboutScreen({super.key});
 
@@ -9,10 +11,17 @@ class AboutScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final scaffoldBg =
+        isDark ? theme.scaffoldBackgroundColor : const Color(0xFFF5F7FF);
+    final textColor = theme.colorScheme.onSurface;
+    final subTextColor = isDark ? Colors.grey.shade400 : Colors.grey.shade600;
+
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F7FF),
+      backgroundColor: scaffoldBg,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF008B8B),
+        backgroundColor: _kPrimary,
         elevation: 0,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: Colors.white),
@@ -35,7 +44,7 @@ class AboutScreen extends StatelessWidget {
                       width: 88,
                       height: 88,
                       decoration: BoxDecoration(
-                        color: const Color(0xFF008B8B),
+                        color: _kPrimary,
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: const Center(
@@ -44,36 +53,37 @@ class AboutScreen extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 16),
-                    const Text('DocQue',
+                    Text('DocQue',
                         style: TextStyle(
-                            fontSize: 24, fontWeight: FontWeight.bold)),
+                            fontSize: 24,
+                            fontWeight: FontWeight.bold,
+                            color: textColor)),
                     const SizedBox(height: 4),
-                    const Text('Skip the wait. Book smart.',
-                        style:
-                            TextStyle(fontSize: 14, color: Colors.grey)),
+                    Text('Skip the wait. Book smart.',
+                        style: TextStyle(fontSize: 14, color: subTextColor)),
                     const SizedBox(height: 8),
                     Text('Version $appVersion',
-                        style: const TextStyle(
-                            fontSize: 12, color: Colors.grey)),
+                        style: TextStyle(fontSize: 12, color: subTextColor)),
                   ],
                 ),
               ),
               const SizedBox(height: 32),
               _AboutCard(
                 title: 'What is DocQue?',
-                child: const Text(
+                child: Text(
                   'DocQue lets you book a clinic appointment in seconds and '
                   'track your position in the queue live — no more sitting '
                   'in a waiting room guessing when it\'s your turn.',
-                  style: TextStyle(fontSize: 14, height: 1.5),
+                  style: TextStyle(
+                      fontSize: 14, height: 1.5, color: textColor),
                 ),
               ),
               const SizedBox(height: 16),
               _AboutCard(
                 title: 'Developers',
-                child: const Column(
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+                  children: const [
                     _DevRow(name: 'Milind Sudheer'),
                     SizedBox(height: 8),
                     _DevRow(name: 'Abdul Hanan'),
@@ -88,10 +98,10 @@ class AboutScreen extends StatelessWidget {
                 child: Row(
                   children: [
                     const Icon(Icons.email_outlined,
-                        color: Color(0xFF008B8B), size: 18),
+                        color: _kPrimary, size: 18),
                     const SizedBox(width: 8),
-                    const Text('queuedoc.app@gmail.com',
-                        style: TextStyle(fontSize: 14)),
+                    Text('queuedoc.app@gmail.com',
+                        style: TextStyle(fontSize: 14, color: textColor)),
                   ],
                 ),
               ),
@@ -105,11 +115,11 @@ class AboutScreen extends StatelessWidget {
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.privacy_tip_outlined,
-                          color: Color(0xFF008B8B)),
-                      title: const Text('Privacy Policy',
-                          style: TextStyle(fontSize: 14)),
-                      trailing: const Icon(Icons.arrow_forward_ios,
-                          size: 14, color: Colors.grey),
+                          color: _kPrimary),
+                      title: Text('Privacy Policy',
+                          style: TextStyle(fontSize: 14, color: textColor)),
+                      trailing: Icon(Icons.arrow_forward_ios,
+                          size: 14, color: subTextColor),
                       onTap: () => Navigator.push(
                         context,
                         MaterialPageRoute(
@@ -117,15 +127,15 @@ class AboutScreen extends StatelessWidget {
                         ),
                       ),
                     ),
-                    const Divider(height: 1),
+                    Divider(height: 1, color: subTextColor.withValues(alpha: 0.3)),
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.description_outlined,
-                          color: Color(0xFF008B8B)),
-                      title: const Text('Terms & Conditions',
-                          style: TextStyle(fontSize: 14)),
-                      trailing: const Icon(Icons.arrow_forward_ios,
-                          size: 14, color: Colors.grey),
+                          color: _kPrimary),
+                      title: Text('Terms & Conditions',
+                          style: TextStyle(fontSize: 14, color: textColor)),
+                      trailing: Icon(Icons.arrow_forward_ios,
+                          size: 14, color: subTextColor),
                       onTap: () => Navigator.push(
                         context,
                         MaterialPageRoute(
@@ -140,8 +150,7 @@ class AboutScreen extends StatelessWidget {
               Center(
                 child: Text(
                   'Made with care for patients and clinics.',
-                  style: TextStyle(
-                      fontSize: 12, color: Colors.grey.shade500),
+                  style: TextStyle(fontSize: 12, color: subTextColor),
                 ),
               ),
             ],
@@ -160,15 +169,23 @@ class _AboutCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final cardColor = theme.cardColor;
+    final textColor = theme.colorScheme.onSurface;
+    final shadowColor = isDark
+        ? Colors.black.withValues(alpha: 0.4)
+        : Colors.black.withValues(alpha: 0.06);
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: cardColor,
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.06),
+            color: shadowColor,
             blurRadius: 10,
             offset: const Offset(0, 4),
           ),
@@ -178,8 +195,10 @@ class _AboutCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(title,
-              style: const TextStyle(
-                  fontSize: 15, fontWeight: FontWeight.bold)),
+              style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                  color: textColor)),
           const SizedBox(height: 12),
           child,
         ],
@@ -194,12 +213,12 @@ class _DevRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final textColor = Theme.of(context).colorScheme.onSurface;
     return Row(
       children: [
-        const Icon(Icons.person_outline,
-            color: Color(0xFF008B8B), size: 18),
+        const Icon(Icons.person_outline, color: _kPrimary, size: 18),
         const SizedBox(width: 8),
-        Text(name, style: const TextStyle(fontSize: 14)),
+        Text(name, style: TextStyle(fontSize: 14, color: textColor)),
       ],
     );
   }

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
@@ -11,8 +12,7 @@ class HistoryScreen extends StatefulWidget {
   /// (matching Home/Profile), title "Appointments", and bookings split
   /// into an "Upcoming" section (status == waiting) above "History".
   /// When false (default), behaves exactly as before — a standalone
-  /// pushed "Appointment History" screen — kept for backward
-  /// compatibility with any existing navigation routes.
+  /// pushed "Appointment History" screen.
   final bool embedded;
 
   const HistoryScreen({super.key, required this.phone, this.embedded = false});
@@ -23,6 +23,7 @@ class HistoryScreen extends StatefulWidget {
 
 class _HistoryScreenState extends State<HistoryScreen> {
   bool _isLoading = true;
+  bool _loadFailed = false;
   List<Map<String, dynamic>> _bookings = [];
 
   @override
@@ -32,11 +33,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   Future<void> _loadHistory() async {
+    if (mounted) {
+      setState(() {
+        _isLoading = true;
+        _loadFailed = false;
+      });
+    }
+
     try {
       final clinicsSnapshot =
           await FirebaseFirestore.instance.collection('clinic').get();
 
-      List<Map<String, dynamic>> allBookings = [];
+      final allBookings = <Map<String, dynamic>>[];
 
       for (final clinic in clinicsSnapshot.docs) {
         final bookingsSnapshot = await FirebaseFirestore.instance
@@ -68,10 +76,22 @@ class _HistoryScreenState extends State<HistoryScreen> {
       setState(() {
         _bookings = allBookings;
         _isLoading = false;
+        _loadFailed = false;
       });
     } catch (e) {
+      debugPrint('[HistoryScreen] load failed: $e');
       if (!mounted) return;
-      setState(() => _isLoading = false);
+      setState(() {
+        _isLoading = false;
+        _loadFailed = true;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Could not load appointments. Pull to refresh or try again.',
+          ),
+        ),
+      );
     }
   }
 
@@ -124,14 +144,26 @@ class _HistoryScreenState extends State<HistoryScreen> {
     try {
       final parts = date.split('-');
       final months = [
-        '', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-        'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+        '',
+        'Jan',
+        'Feb',
+        'Mar',
+        'Apr',
+        'May',
+        'Jun',
+        'Jul',
+        'Aug',
+        'Sep',
+        'Oct',
+        'Nov',
+        'Dec'
       ];
       final day = int.parse(parts[2]);
       final month = months[int.parse(parts[1])];
       final year = parts[0];
       final now = DateTime.now();
-      final today = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+      final today =
+          '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
       if (date == today) return 'Today';
       return '$day $month $year';
     } catch (_) {
@@ -175,8 +207,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
     );
   }
 
-  Widget _summaryCard(String value, String label, Color color, Color cardColor,
-      Color shadowColor, Color labelColor) {
+  Widget _summaryCard(
+    String value,
+    String label,
+    Color color,
+    Color cardColor,
+    Color shadowColor,
+    Color labelColor,
+  ) {
     return Expanded(
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 16),
@@ -196,7 +234,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
             Text(
               value,
               style: TextStyle(
-                  fontSize: 26, fontWeight: FontWeight.bold, color: color),
+                fontSize: 26,
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
             ),
             const SizedBox(height: 2),
             Text(label, style: TextStyle(color: labelColor, fontSize: 12.5)),
@@ -248,7 +289,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
       ),
       child: Column(
         children: [
-          // Top section
           Padding(
             padding: const EdgeInsets.all(16),
             child: Row(
@@ -274,9 +314,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       Text(
                         booking['clinicName'] as String,
                         style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 15.5,
-                            color: textColor),
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15.5,
+                          color: textColor,
+                        ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -284,26 +325,31 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       Text(
                         booking['doctorName'] as String? ?? '',
                         style: const TextStyle(
-                            color: _kPrimary,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600),
+                          color: _kPrimary,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
-                      if ((booking['specialty'] as String?)?.isNotEmpty ==
-                          true)
+                      if ((booking['specialty'] as String?)?.isNotEmpty == true)
                         Padding(
                           padding: const EdgeInsets.only(top: 3),
                           child: Container(
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 7, vertical: 2),
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
                             decoration: BoxDecoration(
                               color: chipBg,
                               borderRadius: BorderRadius.circular(6),
                             ),
-                            child: Text(booking['specialty'] as String,
-                                style: TextStyle(
-                                    fontSize: 11,
-                                    color: chipTextColor,
-                                    fontWeight: FontWeight.w500)),
+                            child: Text(
+                              booking['specialty'] as String,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: chipTextColor,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
                           ),
                         ),
                     ],
@@ -328,8 +374,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
               ],
             ),
           ),
-
-          // Bottom section
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             decoration: BoxDecoration(
@@ -378,12 +422,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
               ],
             ),
           ),
-
-          // Prescription strip (only if staff added one)
           if (booking['prescriptionUrl'] != null)
             GestureDetector(
               onTap: () => _viewPrescription(
-                  context, booking['prescriptionUrl'] as String),
+                context,
+                booking['prescriptionUrl'] as String,
+              ),
               child: Container(
                 width: double.infinity,
                 padding:
@@ -399,11 +443,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   children: [
                     Icon(Icons.description, color: _kPrimary, size: 16),
                     SizedBox(width: 8),
-                    Text('View Prescription',
-                        style: TextStyle(
-                            color: _kPrimary,
-                            fontWeight: FontWeight.w600,
-                            fontSize: 13)),
+                    Text(
+                      'View Prescription',
+                      style: TextStyle(
+                        color: _kPrimary,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -413,132 +460,216 @@ class _HistoryScreenState extends State<HistoryScreen> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final scaffoldBg = isDark ? theme.scaffoldBackgroundColor : const Color(0xFFF4F6FA);
-    final cardColor = theme.cardColor;
-    final textColor = theme.colorScheme.onSurface;
-    final subTextColor = isDark ? Colors.grey.shade400 : Colors.grey.shade600;
-    final placeholderColor = isDark ? Colors.grey.shade600 : Colors.grey.shade400;
-    final chipBg = isDark ? Colors.grey.shade800 : Colors.grey.shade100;
-    final chipTextColor = isDark ? Colors.grey.shade300 : Colors.grey.shade700;
-    final stripBg = isDark ? theme.scaffoldBackgroundColor : Colors.grey.shade50;
-    final shadowColor = isDark
-        ? Colors.black.withValues(alpha: 0.4)
-        : Colors.black.withValues(alpha: 0.05);
+  Widget _buildBody({
+    required Color cardColor,
+    required Color textColor,
+    required Color subTextColor,
+    required Color placeholderColor,
+    required Color chipBg,
+    required Color chipTextColor,
+    required Color stripBg,
+    required Color shadowColor,
+  }) {
+    if (_isLoading) {
+      return const Center(child: CircularProgressIndicator(color: _kPrimary));
+    }
+
+    if (_loadFailed && _bookings.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.wifi_off, color: placeholderColor, size: 56),
+              const SizedBox(height: 16),
+              Text(
+                'Could not load appointments',
+                style: TextStyle(
+                  color: subTextColor,
+                  fontSize: 17,
+                  fontWeight: FontWeight.bold,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Check your connection and try again',
+                style: TextStyle(color: subTextColor, fontSize: 14),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 20),
+              ElevatedButton(
+                onPressed: _loadHistory,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _kPrimary,
+                  foregroundColor: Colors.white,
+                ),
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (_bookings.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.calendar_month_outlined,
+                color: placeholderColor, size: 64),
+            const SizedBox(height: 16),
+            Text(
+              'No appointments yet',
+              style: TextStyle(
+                color: subTextColor,
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Your appointments will appear here',
+              style: TextStyle(color: subTextColor, fontSize: 14),
+            ),
+          ],
+        ),
+      );
+    }
 
     final completed = _bookings.where((b) => b['status'] == 'done').length;
     final cancelled =
         _bookings.where((b) => b['status'] == 'cancelled').length;
-    final upcoming = _bookings.where((b) => b['status'] == 'waiting').toList();
-    final history = _bookings.where((b) => b['status'] != 'waiting').toList();
+    final upcoming =
+        _bookings.where((b) => b['status'] == 'waiting').toList();
+    final history =
+        _bookings.where((b) => b['status'] != 'waiting').toList();
 
-    final content = _isLoading
-        ? const Center(child: CircularProgressIndicator())
-        : _bookings.isEmpty
-            ? Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.calendar_month_outlined,
-                        color: placeholderColor, size: 64),
-                    const SizedBox(height: 16),
-                    Text(
-                      'No appointments yet',
-                      style: TextStyle(
-                          color: subTextColor,
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Your appointments will appear here',
-                      style: TextStyle(color: subTextColor, fontSize: 14),
-                    ),
-                  ],
+    return RefreshIndicator(
+      onRefresh: _loadHistory,
+      color: _kPrimary,
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                _summaryCard(
+                  '${_bookings.length}',
+                  'Total',
+                  _kPrimary,
+                  cardColor,
+                  shadowColor,
+                  subTextColor,
                 ),
-              )
-            : RefreshIndicator(
-                onRefresh: _loadHistory,
-                color: _kPrimary,
-                child: SingleChildScrollView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    children: [
-                      // Summary cards
-                      Row(
-                        children: [
-                          _summaryCard('${_bookings.length}', 'Total',
-                              _kPrimary, cardColor, shadowColor, subTextColor),
-                          const SizedBox(width: 12),
-                          _summaryCard('$completed', 'Completed',
-                              Colors.green, cardColor, shadowColor,
-                              subTextColor),
-                          const SizedBox(width: 12),
-                          _summaryCard('$cancelled', 'Cancelled', Colors.red,
-                              cardColor, shadowColor, subTextColor),
-                        ],
-                      ),
-                      const SizedBox(height: 24),
-
-                      if (upcoming.isNotEmpty) ...[
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: _sectionLabel('Upcoming', textColor),
-                        ),
-                        ListView.builder(
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          itemCount: upcoming.length,
-                          itemBuilder: (context, index) => _bookingCard(
-                            upcoming[index],
-                            cardColor: cardColor,
-                            textColor: textColor,
-                            subTextColor: subTextColor,
-                            shadowColor: shadowColor,
-                            chipBg: chipBg,
-                            chipTextColor: chipTextColor,
-                            stripBg: stripBg,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                      ],
-
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: _sectionLabel('History', textColor),
-                      ),
-                      history.isEmpty
-                          ? Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 16),
-                              child: Text(
-                                'No past appointments yet',
-                                style: TextStyle(
-                                    color: subTextColor, fontSize: 13.5),
-                              ),
-                            )
-                          : ListView.builder(
-                              shrinkWrap: true,
-                              physics: const NeverScrollableScrollPhysics(),
-                              itemCount: history.length,
-                              itemBuilder: (context, index) => _bookingCard(
-                                history[index],
-                                cardColor: cardColor,
-                                textColor: textColor,
-                                subTextColor: subTextColor,
-                                shadowColor: shadowColor,
-                                chipBg: chipBg,
-                                chipTextColor: chipTextColor,
-                                stripBg: stripBg,
-                              ),
-                            ),
-                    ],
+                const SizedBox(width: 12),
+                _summaryCard(
+                  '$completed',
+                  'Completed',
+                  Colors.green,
+                  cardColor,
+                  shadowColor,
+                  subTextColor,
+                ),
+                const SizedBox(width: 12),
+                _summaryCard(
+                  '$cancelled',
+                  'Cancelled',
+                  Colors.red,
+                  cardColor,
+                  shadowColor,
+                  subTextColor,
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+            if (upcoming.isNotEmpty) ...[
+              Align(
+                alignment: Alignment.centerLeft,
+                child: _sectionLabel('Upcoming', textColor),
+              ),
+              ListView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: upcoming.length,
+                itemBuilder: (context, index) => _bookingCard(
+                  upcoming[index],
+                  cardColor: cardColor,
+                  textColor: textColor,
+                  subTextColor: subTextColor,
+                  shadowColor: shadowColor,
+                  chipBg: chipBg,
+                  chipTextColor: chipTextColor,
+                  stripBg: stripBg,
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+            Align(
+              alignment: Alignment.centerLeft,
+              child: _sectionLabel('History', textColor),
+            ),
+            history.isEmpty
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    child: Text(
+                      'No past appointments yet',
+                      style: TextStyle(color: subTextColor, fontSize: 13.5),
+                    ),
+                  )
+                : ListView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: history.length,
+                    itemBuilder: (context, index) => _bookingCard(
+                      history[index],
+                      cardColor: cardColor,
+                      textColor: textColor,
+                      subTextColor: subTextColor,
+                      shadowColor: shadowColor,
+                      chipBg: chipBg,
+                      chipTextColor: chipTextColor,
+                      stripBg: stripBg,
+                    ),
                   ),
-                ),
-              );
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final scaffoldBg =
+        isDark ? theme.scaffoldBackgroundColor : const Color(0xFFF4F6FA);
+    final cardColor = theme.cardColor;
+    final textColor = theme.colorScheme.onSurface;
+    final subTextColor = isDark ? Colors.grey.shade400 : Colors.grey.shade600;
+    final placeholderColor =
+        isDark ? Colors.grey.shade600 : Colors.grey.shade400;
+    final chipBg = isDark ? Colors.grey.shade800 : Colors.grey.shade100;
+    final chipTextColor = isDark ? Colors.grey.shade300 : Colors.grey.shade700;
+    final stripBg =
+        isDark ? theme.scaffoldBackgroundColor : Colors.grey.shade50;
+    final shadowColor = isDark
+        ? Colors.black.withValues(alpha: 0.4)
+        : Colors.black.withValues(alpha: 0.05);
+
+    final content = _buildBody(
+      cardColor: cardColor,
+      textColor: textColor,
+      subTextColor: subTextColor,
+      placeholderColor: placeholderColor,
+      chipBg: chipBg,
+      chipTextColor: chipTextColor,
+      stripBg: stripBg,
+      shadowColor: shadowColor,
+    );
 
     if (widget.embedded) {
       return Container(
@@ -577,7 +708,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            // ---- Header ----
             Container(
               width: double.infinity,
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
@@ -603,11 +733,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     ),
                   ),
                   const SizedBox(width: 14),
-                  const Text('Appointment History',
-                      style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold)),
+                  const Text(
+                    'Appointment History',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                 ],
               ),
             ),

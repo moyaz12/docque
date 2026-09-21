@@ -503,23 +503,52 @@ class _TokenScreenState extends State<TokenScreen> {
               setState(() => _isCancelling = true);
 
               try {
-                final prefs = await SharedPreferences.getInstance();
-                final bookingId = prefs.getString('myBookingId') ?? '';
+                // IMPORTANT: don't trust a single cached 'myBookingId' from
+                // SharedPreferences here. A phone can have multiple active
+                // bookings today (e.g. one person booking for several
+                // family members), and that cached value only ever points
+                // at whichever booking was created MOST RECENTLY on this
+                // device — not necessarily the one shown on this screen.
+                // Using it directly would silently cancel the wrong
+                // person's appointment. Instead, look up the booking doc
+                // that actually matches THIS screen's token.
+                final bookingQuery = await FirebaseFirestore.instance
+                    .collection('clinic')
+                    .doc(widget.clinicId)
+                    .collection('bookings')
+                    .where('date', isEqualTo: today)
+                    .where('token', isEqualTo: widget.yourToken)
+                    .where('status', isEqualTo: 'waiting')
+                    .limit(1)
+                    .get();
 
-                if (bookingId.isNotEmpty) {
-                  await FirebaseFirestore.instance
-                      .collection('clinic')
-                      .doc(widget.clinicId)
-                      .collection('bookings')
-                      .doc(bookingId)
-                      .update({'status': 'cancelled'});
+                if (bookingQuery.docs.isEmpty) {
+                  if (!mounted) return;
+                  setState(() => _isCancelling = false);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                        content: Text(
+                            'Could not find this booking. It may have already been updated.')),
+                  );
+                  return;
                 }
 
-                await prefs.remove('myToken');
-                await prefs.remove('mySlot');
-                await prefs.remove('myDate');
-                await prefs.remove('myClinicId');
-                await prefs.remove('myBookingId');
+                final bookingDoc = bookingQuery.docs.first;
+                await bookingDoc.reference.update({'status': 'cancelled'});
+
+                // Only clear the cached "my last booking" keys if they
+                // were pointing at THIS booking. If they point at a
+                // different (still-active) booking on this phone — e.g.
+                // a family member booked afterward — leave them alone so
+                // that booking's cached state isn't wiped out too.
+                final prefs = await SharedPreferences.getInstance();
+                if (prefs.getString('myBookingId') == bookingDoc.id) {
+                  await prefs.remove('myToken');
+                  await prefs.remove('mySlot');
+                  await prefs.remove('myDate');
+                  await prefs.remove('myClinicId');
+                  await prefs.remove('myBookingId');
+                }
                 // NOTE: 'myName' is intentionally NOT cleared here — it's
                 // now the user's persistent profile name (editable in
                 // ProfileScreen), not just booking-specific state.

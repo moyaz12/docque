@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 const _kPrimary = Color(0xFF008B8B);
@@ -8,9 +9,9 @@ class BookingSummarySheet extends StatefulWidget {
   final String specialty;
   final String patientName;
   final int consultationFee; // informational — paid at clinic
-  final int bookingFee; // charged online, if > 0 and user picks Pay Online
+  final int bookingFee; // charged online
 
-  /// Called with 'cash' or 'online' once the user taps the button.
+  /// Called with 'online' once the user taps the button.
   final Future<void> Function(String paymentMethod) onConfirm;
 
   const BookingSummarySheet({
@@ -30,33 +31,32 @@ class BookingSummarySheet extends StatefulWidget {
 
 class _BookingSummarySheetState extends State<BookingSummarySheet> {
   bool _isLoading = false;
-  late String _selectedMethod;
+  static const String _selectedMethod = 'online'; // only option now
 
-  @override
-  void initState() {
-    super.initState();
-    _selectedMethod = 'cash';
+  void _logError(String context, Object error, [StackTrace? stack]) {
+    debugPrint('[BookingSummarySheet] $context: $error');
+    if (stack != null) debugPrint(stack.toString());
+    // TODO: FirebaseCrashlytics.instance.recordError(error, stack, reason: context);
   }
 
-  bool get _onlineAvailable => widget.bookingFee > 0;
-
   Future<void> _handleConfirm() async {
+    if (_isLoading) return;
     setState(() => _isLoading = true);
+
     try {
       await widget.onConfirm(_selectedMethod);
-      // onConfirm handles closing the sheet + navigating on success.
+      // Parent closes the sheet and navigates on success.
     } catch (e, stack) {
-      // ignore: avoid_print
-      print('BOOKING CONFIRM ERROR: $e');
-      // ignore: avoid_print
-      print(stack);
+      _logError('onConfirm failed', e, stack);
       if (!mounted) return;
       setState(() => _isLoading = false);
       showDialog(
         context: context,
         builder: (_) => AlertDialog(
-          title: const Text('Booking failed'),
-          content: SingleChildScrollView(child: Text('$e')),
+          title: const Text('Could not continue'),
+          content: const Text(
+            'Something went wrong while starting payment. Please try again.',
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
@@ -87,7 +87,7 @@ class _BookingSummarySheetState extends State<BookingSummarySheet> {
     final dividerColor = isDark ? Colors.grey.shade800 : Colors.grey.shade200;
     final infoBg = _kPrimary.withValues(alpha: isDark ? 0.12 : 0.06);
 
-    final payingNow = _selectedMethod == 'online' ? widget.bookingFee : 0;
+    final payingNow = widget.bookingFee;
 
     return Padding(
       padding: EdgeInsets.only(
@@ -241,29 +241,12 @@ class _BookingSummarySheetState extends State<BookingSummarySheet> {
             ),
             const SizedBox(height: 8),
 
-            // Pay at Clinic
-            GestureDetector(
-              onTap: () => setState(() => _selectedMethod = 'cash'),
-              child: _PaymentOptionTile(
-                icon: Icons.storefront_outlined,
-                label: 'Pay at Clinic',
-                selected: _selectedMethod == 'cash',
-                isDark: isDark,
-              ),
+            _PaymentOptionTile(
+              icon: Icons.qr_code_scanner_rounded,
+              label: 'Pay Booking Fee Online (₹${widget.bookingFee})',
+              selected: true,
+              isDark: isDark,
             ),
-
-            if (_onlineAvailable) ...[
-              const SizedBox(height: 10),
-              GestureDetector(
-                onTap: () => setState(() => _selectedMethod = 'online'),
-                child: _PaymentOptionTile(
-                  icon: Icons.qr_code_scanner_rounded,
-                  label: 'Pay Booking Fee Online (₹${widget.bookingFee})',
-                  selected: _selectedMethod == 'online',
-                  isDark: isDark,
-                ),
-              ),
-            ],
 
             const SizedBox(height: 18),
             Container(height: 1, color: dividerColor),
@@ -277,8 +260,7 @@ class _BookingSummarySheetState extends State<BookingSummarySheet> {
             const SizedBox(height: 8),
             _FeeRow(
               label: 'Booking Fee',
-              value: widget.bookingFee > 0 ? '₹${widget.bookingFee}' : '—',
-              strikethrough: widget.bookingFee > 0 && _selectedMethod == 'cash',
+              value: '₹${widget.bookingFee}',
               textColor: subTextColor,
             ),
             const SizedBox(height: 12),
@@ -313,9 +295,7 @@ class _BookingSummarySheetState extends State<BookingSummarySheet> {
                         ),
                       )
                     : Text(
-                        _selectedMethod == 'online'
-                            ? 'Proceed to Pay ₹${widget.bookingFee}'
-                            : 'Confirm & Book',
+                        'Proceed to Pay ₹${widget.bookingFee}',
                         style: const TextStyle(
                           fontSize: 16.5,
                           fontWeight: FontWeight.bold,
@@ -384,7 +364,6 @@ class _PaymentOptionTile extends StatelessWidget {
 class _FeeRow extends StatelessWidget {
   final String label;
   final String value;
-  final bool strikethrough;
   final bool bold;
   final Color textColor;
 
@@ -392,7 +371,6 @@ class _FeeRow extends StatelessWidget {
     required this.label,
     required this.value,
     required this.textColor,
-    this.strikethrough = false,
     this.bold = false,
   });
 
@@ -415,7 +393,6 @@ class _FeeRow extends StatelessWidget {
             fontSize: bold ? 16.5 : 14.5,
             fontWeight: bold ? FontWeight.bold : FontWeight.w600,
             color: textColor,
-            decoration: strikethrough ? TextDecoration.lineThrough : null,
           ),
         ),
       ],

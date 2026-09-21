@@ -1,9 +1,10 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'main_navigation_screen.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:pinput/pinput.dart';
+import 'main_navigation_screen.dart';
 
 const _kPrimary = Color(0xFF008B8B);
 
@@ -11,10 +12,16 @@ class OtpScreen extends StatefulWidget {
   final String phone;
   final String verificationId;
 
+  /// Optional token from the screen that sent the first OTP.
+  /// If null, the first resend starts a fresh session; later resends
+  /// still reuse tokens captured in [codeSent] on this screen.
+  final int? forceResendingToken;
+
   const OtpScreen({
     super.key,
     required this.phone,
     required this.verificationId,
+    this.forceResendingToken,
   });
 
   @override
@@ -24,11 +31,11 @@ class OtpScreen extends StatefulWidget {
 class _OtpScreenState extends State<OtpScreen> {
   final TextEditingController _pinController = TextEditingController();
   bool _isLoading = false;
-  bool _isVerifying = false; // guard against double OTP submission
+  bool _isVerifying = false;
 
-  // FIX #5: resend OTP state
   late String _currentVerificationId;
-  int _resendCooldown = 30;
+  int? _forceResendingToken;
+  int _resendCountdown = 30;
   bool _canResend = false;
   Timer? _timer;
 
@@ -36,6 +43,7 @@ class _OtpScreenState extends State<OtpScreen> {
   void initState() {
     super.initState();
     _currentVerificationId = widget.verificationId;
+    _forceResendingToken = widget.forceResendingToken;
     _startTimer();
   }
 
@@ -47,14 +55,14 @@ class _OtpScreenState extends State<OtpScreen> {
   }
 
   void _startTimer() {
-    _resendCooldown = 30;
+    _resendCountdown = 30;
     _canResend = false;
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted) return;
       setState(() {
-        if (_resendCooldown > 0) {
-          _resendCooldown--;
+        if (_resendCountdown > 0) {
+          _resendCountdown--;
         } else {
           _canResend = true;
           timer.cancel();
@@ -63,7 +71,44 @@ class _OtpScreenState extends State<OtpScreen> {
     });
   }
 
-  void _resendOtp() async {
+  Future<void> _goHome() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('loggedInPhone', widget.phone);
+    if (!mounted) return;
+    Navigator.pushAndRemoveUntil(
+      context,
+      MaterialPageRoute(
+        settings: const RouteSettings(name: '/home'),
+        builder: (_) => MainNavigationScreen(phone: widget.phone),
+      ),
+      (route) => false,
+    );
+  }
+
+  Future<void> _signInWithCredential(PhoneAuthCredential credential) async {
+    try {
+      await FirebaseAuth.instance.signInWithCredential(credential);
+      if (!mounted) return;
+      await _goHome();
+    } catch (e) {
+      debugPrint('[OtpScreen] auto-verify failed: $e');
+      if (!mounted) return;
+      _timer?.cancel();
+      setState(() {
+        _isLoading = false;
+        _canResend = true;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Auto-verification failed. Please enter the OTP manually.',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _resendOtp() async {
     if (!_canResend) return;
 
     setState(() {
@@ -73,18 +118,33 @@ class _OtpScreenState extends State<OtpScreen> {
 
     await FirebaseAuth.instance.verifyPhoneNumber(
       phoneNumber: '+91${widget.phone}',
-      verificationCompleted: (PhoneAuthCredential credential) {},
+      forceResendingToken: _forceResendingToken,
+      verificationCompleted: (PhoneAuthCredential credential) {
+        _signInWithCredential(credential);
+      },
       verificationFailed: (FirebaseAuthException e) {
+        debugPrint('[OtpScreen] resend failed: ${e.code} ${e.message}');
         if (!mounted) return;
-        setState(() => _isLoading = false);
+        setState(() {
+          _isLoading = false;
+          _canResend = true;
+        });
+        String message = 'Failed to resend OTP. Please try again.';
+        if (e.code == 'too-many-requests') {
+          message = 'Too many attempts. Please wait a few minutes.';
+        } else if (e.code == 'network-request-failed') {
+          message = 'No internet connection. Please check your network.';
+        }
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: ${e.message}')),
+          SnackBar(content: Text(message)),
         );
       },
       codeSent: (String verificationId, int? resendToken) {
         if (!mounted) return;
+        _pinController.clear();
         setState(() {
           _currentVerificationId = verificationId;
+          _forceResendingToken = resendToken ?? _forceResendingToken;
           _isLoading = false;
         });
         _startTimer();
@@ -96,7 +156,7 @@ class _OtpScreenState extends State<OtpScreen> {
     );
   }
 
-  void _verifyOtp() async {
+  Future<void> _verifyOtp() async {
     if (_isVerifying) return;
     final otp = _pinController.text.trim();
     if (otp.length != 6) {
@@ -106,7 +166,10 @@ class _OtpScreenState extends State<OtpScreen> {
       return;
     }
 
-    setState(() { _isLoading = true; _isVerifying = true; });
+    setState(() {
+      _isLoading = true;
+      _isVerifying = true;
+    });
 
     try {
       final credential = PhoneAuthProvider.credential(
@@ -114,33 +177,44 @@ class _OtpScreenState extends State<OtpScreen> {
         smsCode: otp,
       );
       await FirebaseAuth.instance.signInWithCredential(credential);
-
       if (!mounted) return;
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('loggedInPhone', widget.phone);
-
+      await _goHome();
+    } on FirebaseAuthException catch (e) {
+      debugPrint('[OtpScreen] verify failed: ${e.code} ${e.message}');
       if (!mounted) return;
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          settings: const RouteSettings(name: '/home'),
-          builder: (_) => MainNavigationScreen(phone: widget.phone),
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      setState(() { _isLoading = false; _isVerifying = false; });
+      _pinController.clear();
+      setState(() {
+        _isLoading = false;
+        _isVerifying = false;
+      });
       String message = 'Wrong OTP. Try again.';
-      if (e.toString().contains('too-many-requests')) {
-        message =
-            'Too many attempts. Please wait a few minutes and try again.';
-      } else if (e.toString().contains('session-expired')) {
-        message = 'OTP expired. Please go back and request a new one.';
-      } else if (e.toString().contains('invalid-verification-code')) {
-        message = 'Wrong OTP. Please check and try again.';
+      switch (e.code) {
+        case 'too-many-requests':
+          message =
+              'Too many attempts. Please wait a few minutes and try again.';
+          break;
+        case 'session-expired':
+          message = 'OTP expired. Please go back and request a new one.';
+          break;
+        case 'invalid-verification-code':
+          message = 'Wrong OTP. Please check and try again.';
+          break;
       }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(message)),
+      );
+    } catch (e) {
+      debugPrint('[OtpScreen] verify failed: $e');
+      if (!mounted) return;
+      _pinController.clear();
+      setState(() {
+        _isLoading = false;
+        _isVerifying = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Verification failed. Please try again.'),
+        ),
       );
     }
   }
@@ -171,14 +245,19 @@ class _OtpScreenState extends State<OtpScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const SizedBox(height: 20),
-            Text('Enter OTP 🔐',
-                style: TextStyle(
-                    fontSize: 32,
-                    fontWeight: FontWeight.bold,
-                    color: textColor)),
+            Text(
+              'Enter OTP 🔐',
+              style: TextStyle(
+                fontSize: 32,
+                fontWeight: FontWeight.bold,
+                color: textColor,
+              ),
+            ),
             const SizedBox(height: 8),
-            Text('Sent to +91 ${widget.phone}',
-                style: TextStyle(fontSize: 16, color: subTextColor)),
+            Text(
+              'Sent to +91 ${widget.phone}',
+              style: TextStyle(fontSize: 16, color: subTextColor),
+            ),
             const SizedBox(height: 48),
             Center(
               child: Pinput(
@@ -190,9 +269,10 @@ class _OtpScreenState extends State<OtpScreen> {
                   width: 50,
                   height: 60,
                   textStyle: TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.bold,
-                      color: textColor),
+                    fontSize: 24,
+                    fontWeight: FontWeight.bold,
+                    color: textColor,
+                  ),
                   decoration: BoxDecoration(
                     color: pinFillColor,
                     border: Border.all(color: pinBorderColor),
@@ -203,9 +283,10 @@ class _OtpScreenState extends State<OtpScreen> {
                   width: 50,
                   height: 60,
                   textStyle: TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.bold,
-                      color: textColor),
+                    fontSize: 24,
+                    fontWeight: FontWeight.bold,
+                    color: textColor,
+                  ),
                   decoration: BoxDecoration(
                     color: pinFillColor,
                     border: Border.all(color: _kPrimary, width: 2),
@@ -216,8 +297,6 @@ class _OtpScreenState extends State<OtpScreen> {
               ),
             ),
             const SizedBox(height: 24),
-
-            // FIX #5: resend button with countdown
             Center(
               child: _canResend
                   ? TextButton(
@@ -232,11 +311,10 @@ class _OtpScreenState extends State<OtpScreen> {
                       ),
                     )
                   : Text(
-                      'Resend OTP in $_resendCooldown seconds',
+                      'Resend OTP in $_resendCountdown seconds',
                       style: TextStyle(color: subTextColor, fontSize: 14),
                     ),
             ),
-
             const SizedBox(height: 24),
             SizedBox(
               width: double.infinity,
@@ -251,12 +329,21 @@ class _OtpScreenState extends State<OtpScreen> {
                   ),
                 ),
                 child: _isLoading
-                    ? const CircularProgressIndicator(
-                        color: Colors.white)
-                    : const Text('Verify OTP',
+                    ? const SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2.5,
+                        ),
+                      )
+                    : const Text(
+                        'Verify OTP',
                         style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold)),
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
               ),
             ),
           ],

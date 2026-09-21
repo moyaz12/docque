@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -24,10 +25,8 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
   void dispose() {
     _emailController.dispose();
     _passwordController.dispose();
-    // NOTE: do NOT delete the staffAuth app here.
-    // pushReplacement triggers dispose() right after navigating to
-    // DashboardScreen, which would delete the app the dashboard needs.
-    // DashboardScreen now owns cleanup of the staffApp on logout.
+    // Do NOT delete the staffAuth app here — pushReplacement disposes this
+    // screen after navigating to DashboardScreen, which owns cleanup on logout.
     super.dispose();
   }
 
@@ -42,7 +41,7 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
     }
   }
 
-  void _login() async {
+  Future<void> _login() async {
     final email = _emailController.text.trim();
     final password = _passwordController.text.trim();
 
@@ -69,16 +68,14 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
 
       final uid = userCredential.user!.uid;
 
-      // Use Firestore with secondary app so staff auth token is used
       final staffFirestore = FirebaseFirestore.instanceFor(app: staffApp);
-      final userDoc = await staffFirestore
-          .collection('users')
-          .doc(uid)
-          .get();
+      final userDoc =
+          await staffFirestore.collection('users').doc(uid).get();
 
       if (!mounted) return;
 
-      if (!userDoc.exists || userDoc['role'] != 'staff') {
+      final data = userDoc.data();
+      if (!userDoc.exists || data == null || data['role'] != 'staff') {
         await staffAuth.signOut();
         await staffApp.delete();
         setState(() => _isLoading = false);
@@ -88,8 +85,21 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
         return;
       }
 
-      final clinicId = userDoc['clinicId'] as String;
-      final staffName = userDoc['name'] as String? ?? 'Staff';
+      final clinicId = data['clinicId'] as String?;
+      if (clinicId == null || clinicId.isEmpty) {
+        await staffAuth.signOut();
+        await staffApp.delete();
+        if (!mounted) return;
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Staff account is misconfigured. Contact support.'),
+          ),
+        );
+        return;
+      }
+
+      final staffName = data['name'] as String? ?? 'Staff';
 
       if (!mounted) return;
       setState(() => _isLoading = false);
@@ -105,8 +115,11 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
         ),
       );
     } on FirebaseAuthException catch (e) {
+      debugPrint('[StaffLogin] auth failed: ${e.code} ${e.message}');
       if (!mounted) return;
-      try { await staffApp?.delete(); } catch (_) {}
+      try {
+        await staffApp?.delete();
+      } catch (_) {}
       setState(() => _isLoading = false);
       String message = 'Login failed. Please try again.';
       if (e.code == 'user-not-found' ||
@@ -117,16 +130,23 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
         message = 'Too many attempts. Please wait and try again.';
       } else if (e.code == 'user-disabled') {
         message = 'This account has been disabled.';
+      } else if (e.code == 'network-request-failed') {
+        message = 'No internet connection. Please check your network.';
       }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(message)),
       );
     } catch (e) {
+      debugPrint('[StaffLogin] login failed: $e');
       if (!mounted) return;
-      try { await staffApp?.delete(); } catch (_) {}
+      try {
+        await staffApp?.delete();
+      } catch (_) {}
       setState(() => _isLoading = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error: ${e.toString()}')),
+        const SnackBar(
+          content: Text('Could not complete login. Please try again.'),
+        ),
       );
     }
   }
@@ -135,7 +155,8 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final scaffoldBg = isDark ? theme.scaffoldBackgroundColor : const Color(0xFFF4F6FA);
+    final scaffoldBg =
+        isDark ? theme.scaffoldBackgroundColor : const Color(0xFFF4F6FA);
     final cardColor = theme.cardColor;
     final textColor = theme.colorScheme.onSurface;
     final subTextColor = isDark ? Colors.grey.shade500 : Colors.grey.shade400;
@@ -150,7 +171,6 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // ---- Header ----
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
@@ -184,34 +204,39 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
                         color: Colors.white,
                         borderRadius: BorderRadius.circular(16),
                       ),
-                      child: const Icon(Icons.lock,
-                          color: _kPrimary, size: 28),
+                      child:
+                          const Icon(Icons.lock, color: _kPrimary, size: 28),
                     ),
                     const SizedBox(height: 16),
-                    const Text('Staff Login',
-                        style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 24,
-                            fontWeight: FontWeight.bold)),
+                    const Text(
+                      'Staff Login',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 24,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                     const SizedBox(height: 4),
-                    const Text('DocQue — Clinic Dashboard',
-                        style:
-                            TextStyle(color: Colors.white70, fontSize: 13.5)),
+                    const Text(
+                      'DocQue — Clinic Dashboard',
+                      style: TextStyle(color: Colors.white70, fontSize: 13.5),
+                    ),
                   ],
                 ),
               ),
-
-              // ---- Form ----
               Padding(
                 padding: const EdgeInsets.all(20),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Email',
-                        style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: textColor)),
+                    Text(
+                      'Email',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: textColor,
+                      ),
+                    ),
                     const SizedBox(height: 8),
                     Container(
                       decoration: BoxDecoration(
@@ -244,11 +269,14 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
                       ),
                     ),
                     const SizedBox(height: 16),
-                    Text('Password',
-                        style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: textColor)),
+                    Text(
+                      'Password',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: textColor,
+                      ),
+                    ),
                     const SizedBox(height: 8),
                     Container(
                       decoration: BoxDecoration(
@@ -275,8 +303,8 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
                             borderRadius: BorderRadius.circular(14),
                             borderSide: BorderSide.none,
                           ),
-                          prefixIcon: const Icon(Icons.lock_outline,
-                              color: _kPrimary),
+                          prefixIcon:
+                              const Icon(Icons.lock_outline, color: _kPrimary),
                           suffixIcon: IconButton(
                             icon: Icon(
                               _obscurePassword
@@ -285,7 +313,8 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
                               color: Colors.grey,
                             ),
                             onPressed: () => setState(
-                                () => _obscurePassword = !_obscurePassword),
+                              () => _obscurePassword = !_obscurePassword,
+                            ),
                           ),
                         ),
                       ),
@@ -305,12 +334,21 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
                           ),
                         ),
                         child: _isLoading
-                            ? const CircularProgressIndicator(
-                                color: Colors.white)
-                            : const Text('Login',
+                            ? const SizedBox(
+                                width: 24,
+                                height: 24,
+                                child: CircularProgressIndicator(
+                                  color: Colors.white,
+                                  strokeWidth: 2.5,
+                                ),
+                              )
+                            : const Text(
+                                'Login',
                                 style: TextStyle(
-                                    fontSize: 17,
-                                    fontWeight: FontWeight.bold)),
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
                       ),
                     ),
                   ],

@@ -144,16 +144,45 @@ const razorpayKeyId = defineSecret("RAZORPAY_KEY_ID");   // ✅ correct
 const razorpayKeySecret = defineSecret("RAZORPAY_KEY_SECRET");   // ✅ correct
 
 // Call this from Flutter before opening checkout.
-// data: { amount: <rupees>, clinicId, bookingId }
+// data: { clinicId, bookingId }
+//
+// NOTE: `amount` is intentionally NOT accepted from the client anymore.
+// The order amount is derived server-side from the clinic doc's
+// authoritative `bookingFee`, so a manipulated/direct call to this
+// function can't request a discounted order.
+//
+// IMPORTANT: bookingId is generated CLIENT-SIDE and the booking document
+// does NOT exist in Firestore yet at this point — the app only creates
+// the real booking doc AFTER payment is verified (this avoids a booking
+// being created for a payment the user cancels). So this function must
+// not assume the doc exists.
 exports.createRazorpayOrder = onCall(
   { region: "asia-south1", secrets: [razorpayKeyId, razorpayKeySecret] },
   async (request) => {
-    const { amount, clinicId, bookingId } = request.data;
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in required");
+    }
 
-    if (!amount || !clinicId || !bookingId) {
+    const { clinicId, bookingId } = request.data;
+    if (!clinicId || !bookingId) {
       throw new HttpsError(
         "invalid-argument",
-        "amount, clinicId and bookingId are required"
+        "clinicId and bookingId are required"
+      );
+    }
+
+    const clinicSnap = await db.collection("clinic").doc(clinicId).get();
+    if (!clinicSnap.exists) {
+      throw new HttpsError("not-found", "Clinic not found");
+    }
+
+    // Authoritative fee — never trust a client-supplied amount for a
+    // payment order.
+    const bookingFee = clinicSnap.data()?.bookingFee;
+    if (!(bookingFee > 0)) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Clinic has no valid bookingFee configured"
       );
     }
 
@@ -163,17 +192,33 @@ exports.createRazorpayOrder = onCall(
     });
 
     const order = await razorpay.orders.create({
-      amount: Math.round(amount * 100), // paise
+      amount: Math.round(bookingFee * 100), // paise
       currency: "INR",
       receipt: bookingId,
     });
 
+    // .set(..., { merge: true }) instead of .update() — the booking doc
+    // may not exist yet (it's created by the client only after payment
+    // is verified). merge:true creates it if missing, or merges these
+    // fields in if it already exists, without erroring either way.
     await db
       .collection("clinic")
       .doc(clinicId)
       .collection("bookings")
       .doc(bookingId)
-      .update({ razorpayOrderId: order.id, paymentStatus: "pending" });
+      .set(
+        {
+          razorpayOrderId: order.id,
+          paymentStatus: "pending",
+          // Stamped from the verified auth token, never from client
+          // input. This is what the security rule's
+          // isPaidUnclaimedStub() checks, so only the phone that
+          // actually reserved (and will pay for) this stub can later
+          // claim it in _createVerifiedBooking's finalize update.
+          reservedPhone: request.auth.token.phone_number,
+        },
+        { merge: true }
+      );
 
     return {
       orderId: order.id,
@@ -186,9 +231,16 @@ exports.createRazorpayOrder = onCall(
 
 // Call this after Razorpay checkout returns a success response.
 // data: { orderId, paymentId, signature, clinicId, bookingId }
+//
+// Same caveat as above: this can run before the real booking doc exists,
+// so use set+merge rather than update.
 exports.verifyRazorpayPayment = onCall(
   { region: "asia-south1", secrets: [razorpayKeySecret] },
   async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in required");
+    }
+
     const { orderId, paymentId, signature, clinicId, bookingId } = request.data;
 
     if (!orderId || !paymentId || !signature || !clinicId || !bookingId) {
@@ -196,6 +248,31 @@ exports.verifyRazorpayPayment = onCall(
         "invalid-argument",
         "orderId, paymentId, signature, clinicId and bookingId are required"
       );
+    }
+
+    const bookingRef = db
+      .collection("clinic")
+      .doc(clinicId)
+      .collection("bookings")
+      .doc(bookingId);
+
+    const snap = await bookingRef.get();
+    if (!snap.exists) {
+      throw new HttpsError("not-found", "Booking not found");
+    }
+
+    const data = snap.data();
+
+    if (data.reservedPhone !== request.auth.token.phone_number) {
+      throw new HttpsError("permission-denied", "Not your booking");
+    }
+
+    // Binds this specific signature to the order actually created for
+    // THIS booking. Without this check, a valid signature for a cheap
+    // or unrelated order could be replayed against any bookingId to
+    // mark it "paid" without ever paying its real price.
+    if (data.razorpayOrderId !== orderId) {
+      throw new HttpsError("failed-precondition", "Order mismatch");
     }
 
     const body = orderId + "|" + paymentId;
@@ -206,20 +283,17 @@ exports.verifyRazorpayPayment = onCall(
 
     const isValid = expectedSignature === signature;
 
-    const bookingRef = db
-      .collection("clinic")
-      .doc(clinicId)
-      .collection("bookings")
-      .doc(bookingId);
-
     if (isValid) {
-      await bookingRef.update({
-        paymentStatus: "paid",
-        razorpayPaymentId: paymentId,
-        paidAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
+      await bookingRef.set(
+        {
+          paymentStatus: "paid",
+          razorpayPaymentId: paymentId,
+          paidAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
     } else {
-      await bookingRef.update({ paymentStatus: "failed" });
+      await bookingRef.set({ paymentStatus: "failed" }, { merge: true });
     }
 
     return { verified: isValid };
@@ -323,11 +397,27 @@ exports.onBookingWritten = onDocumentWritten(
     const doctorName = clinicDoc.data()?.doctor ?? "your doctor";
     const isNew = !before;
 
-    // 1. Booked confirmed — cash (instant) or online (only once paymentStatus flips to 'paid')
+    // 1. Booking confirmed.
+    //
+    // The app no longer has a "cash" payment method or a pending->paid
+    // transition on an existing doc — every booking is now created for
+    // the FIRST time already fully paid (paymentStatus: 'paid' from the
+    // moment the doc is written, via booking_screen.dart's
+    // _createVerifiedBooking, which only runs after payment succeeds).
+    // So the old checks below can never fire under the current flow:
+    //   - justConfirmedCash: paymentMethod is always "online" now
+    //   - justPaid: requires `before` to exist, but a first-ever write
+    //     always has before === null
+    // justConfirmedOnlinePaid covers that new-document-already-paid case.
+    // The old checks are kept (rather than removed outright) in case an
+    // older, in-flight partial document from createRazorpayOrder's
+    // set-merge (paymentStatus: 'pending') later transitions to 'paid'
+    // via a genuine update — covered by justPaid.
     const justConfirmedCash = isNew && after.paymentMethod === "cash";
     const justPaid = before && before.paymentStatus !== "paid" && after.paymentStatus === "paid";
+    const justConfirmedOnlinePaid = isNew && after.paymentStatus === "paid";
 
-    if ((justConfirmedCash || justPaid) && !after.confirmationSent && after.fcmToken) {
+    if ((justConfirmedCash || justPaid || justConfirmedOnlinePaid) && !after.confirmationSent && after.fcmToken) {
       await messaging.send({
         token: after.fcmToken,
         notification: {
