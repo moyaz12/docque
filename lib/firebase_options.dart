@@ -60,11 +60,11 @@ class DefaultFirebaseOptions {
 
   static const FirebaseOptions ios = FirebaseOptions(
     apiKey: 'AIzaSyCPVBuNygjfCoLeDJOcvAzurg3ZFVAJPCI',
-    appId: '1:521264572099:ios:aaf39461aaa71934d2a476',
+    appId: '1:521264572099:ios:612fdf829262e98ad2a476',
     messagingSenderId: '521264572099',
     projectId: 'clinc-app-8d915',
     storageBucket: 'clinc-app-8d915.firebasestorage.app',
-    iosBundleId: 'com.example.clinicApp',
+    iosBundleId: 'com.docque.clinicapp',
   );
 
   static const FirebaseOptions macos = FirebaseOptions(
