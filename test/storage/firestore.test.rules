@@ -1,0 +1,2 @@
+// Emulator fixture only. Do not publish over your live Firestore rules.
+rules_version = '2'; service cloud.firestore { match /databases/{d}/documents { match /{p=**} { allow read, write: if false; } } }

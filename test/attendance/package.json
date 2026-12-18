@@ -1,0 +1,11 @@
+{
+  "name": "docque-attendance-inbox-tests",
+  "private": true,
+  "scripts": {
+    "test": "firebase emulators:exec --project demo-docque-attendance --config ../../firebase.attendance-emulators.json --only firestore,auth \"node --test attendance-inbox.test.cjs\""
+  },
+  "devDependencies": {
+    "firebase-admin": "13.6.0",
+    "firebase-tools": "14.22.0"
+  }
+}

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
+import 'app_motion.dart';
+import 'app_theme.dart';
 
-const _kPrimary = Color(0xFF008B8B);
 
 class PrivacyPolicyScreen extends StatelessWidget {
   const PrivacyPolicyScreen({super.key});
@@ -17,18 +18,18 @@ class PrivacyPolicyScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: scaffoldBg,
       appBar: AppBar(
-        backgroundColor: _kPrimary,
+        backgroundColor: AppColors.brand,
         elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.white),
+        leading: MotionPress(child: IconButton(
+          icon: const Icon(Icons.arrow_back, color: AppColors.ink),
           onPressed: () => Navigator.pop(context),
-        ),
+        )),
         title: const Text('Privacy Policy',
             style: TextStyle(
-                color: Colors.white, fontWeight: FontWeight.bold)),
+                color: AppColors.ink, fontWeight: FontWeight.bold)),
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

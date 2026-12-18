@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'app_motion.dart';
+import 'app_theme.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class ForceUpdateScreen extends StatelessWidget {
@@ -64,7 +66,7 @@ class ForceUpdateScreen extends StatelessWidget {
       // Update is mandatory — block the back button/gesture entirely.
       canPop: false,
       child: Scaffold(
-        backgroundColor: const Color(0xFF008B8B),
+        backgroundColor: AppColors.brand,
         body: SafeArea(
           child: Padding(
             padding: const EdgeInsets.all(32),
@@ -82,7 +84,7 @@ class ForceUpdateScreen extends StatelessWidget {
                     child: const Center(
                       child: Icon(
                         Icons.system_update,
-                        color: Color(0xFF008B8B),
+                        color: AppColors.brandInk,
                         size: 44,
                       ),
                     ),
@@ -91,7 +93,7 @@ class ForceUpdateScreen extends StatelessWidget {
                   const Text(
                     'Update Required',
                     style: TextStyle(
-                      color: Colors.white,
+                      color: AppColors.ink,
                       fontSize: 26,
                       fontWeight: FontWeight.bold,
                     ),
@@ -101,7 +103,7 @@ class ForceUpdateScreen extends StatelessWidget {
                     message,
                     textAlign: TextAlign.center,
                     style: const TextStyle(
-                      color: Colors.white70,
+                      color: AppColors.muted,
                       fontSize: 15,
                       height: 1.5,
                     ),
@@ -110,11 +112,11 @@ class ForceUpdateScreen extends StatelessWidget {
                   SizedBox(
                     width: double.infinity,
                     height: 56,
-                    child: ElevatedButton(
+                    child: MotionPress(child: ElevatedButton(
                       onPressed: () => _openStore(context),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: Colors.white,
-                        foregroundColor: const Color(0xFF008B8B),
+                        foregroundColor: AppColors.brandInk,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),
@@ -126,7 +128,7 @@ class ForceUpdateScreen extends StatelessWidget {
                           fontWeight: FontWeight.bold,
                         ),
                       ),
-                    ),
+                    )),
                   ),
                 ],
               ),

@@ -1,21 +1,29 @@
+import 'appointment_attendance.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'app_motion.dart';
+import 'travel_plan_card.dart';
+import 'app_theme.dart';
+import 'app_layout.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-const _kPrimary = Color(0xFF008B8B);
+const _kPrimary = AppColors.brandInk;
 
 class TokenScreen extends StatefulWidget {
   final int yourToken;
   final String clinicId;
+  final String? bookingId;
 
   const TokenScreen(
-      {super.key, required this.yourToken, required this.clinicId});
+      {super.key, required this.yourToken, required this.clinicId, this.bookingId});
 
   @override
   State<TokenScreen> createState() => _TokenScreenState();
 }
 
 class _TokenScreenState extends State<TokenScreen> {
+  String? _resolvedBookingId;
   bool _isCancelling = false;
 
   String _getArrivalTime(int tokensAhead, int avgMins, int delayMins) {
@@ -42,7 +50,7 @@ class _TokenScreenState extends State<TokenScreen> {
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: color.withValues(alpha: 0.3)),
       ),
       child: Row(
@@ -68,15 +76,15 @@ class _TokenScreenState extends State<TokenScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final scaffoldBg = isDark ? theme.scaffoldBackgroundColor : const Color(0xFFF4F6FA);
+    final scaffoldBg = isDark ? theme.scaffoldBackgroundColor : AppColors.canvas;
     final cardColor = theme.cardColor;
     final subTextColor = isDark ? Colors.grey.shade400 : Colors.grey.shade600;
     final dividerColor = isDark ? Colors.grey.shade800 : Colors.grey.shade200;
     final shadowColor = isDark
         ? Colors.black.withValues(alpha: 0.4)
-        : Colors.black.withValues(alpha: 0.05);
+        : Colors.black.withValues(alpha: 0.03);
 
-    final today = DateTime.now().toString().substring(0, 10);
+    final today = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30)).toString().substring(0, 10);
 
     return Scaffold(
       backgroundColor: scaffoldBg,
@@ -84,14 +92,14 @@ class _TokenScreenState extends State<TokenScreen> {
         child: Column(
           children: [
             // ---- Header ----
-            Container(
+            AppBrandHeader(child: Container(
               width: double.infinity,
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
               decoration: const BoxDecoration(
-                color: _kPrimary,
+                color: AppColors.brand,
                 borderRadius: BorderRadius.only(
-                  bottomLeft: Radius.circular(28),
-                  bottomRight: Radius.circular(28),
+                  bottomLeft: Radius.circular(24),
+                  bottomRight: Radius.circular(24),
                 ),
               ),
               child: Row(
@@ -101,11 +109,11 @@ class _TokenScreenState extends State<TokenScreen> {
                     child: Container(
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(10),
+                        color: AppColors.ink.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(16),
                       ),
                       child: const Icon(Icons.arrow_back,
-                          color: Colors.white, size: 22),
+                          color: AppColors.ink, size: 22),
                     ),
                   ),
                   const SizedBox(width: 14),
@@ -114,17 +122,17 @@ class _TokenScreenState extends State<TokenScreen> {
                     children: [
                       Text('My Appointment',
                           style: TextStyle(
-                              color: Colors.white,
+                              color: AppColors.ink,
                               fontWeight: FontWeight.bold,
                               fontSize: 18)),
                       Text('DocQue',
                           style: TextStyle(
-                              color: Colors.white70, fontSize: 12)),
+                              color: AppColors.muted, fontSize: 12)),
                     ],
                   ),
                 ],
               ),
-            ),
+            )),
             Expanded(
               child: StreamBuilder<DocumentSnapshot>(
                 stream: FirebaseFirestore.instance
@@ -150,12 +158,12 @@ class _TokenScreenState extends State<TokenScreen> {
                               Icon(Icons.wifi_off,
                                   color: Colors.grey, size: 48),
                               SizedBox(height: 16),
-                              Text('No internet connection',
+                              Text('Could not load the queue',
                                   style: TextStyle(
                                       color: Colors.grey, fontSize: 16)),
                               SizedBox(height: 8),
                               Text(
-                                  'Queue will update when connection is restored',
+                                  'Check your connection and reopen your appointment',
                                   style: TextStyle(
                                       color: Colors.grey, fontSize: 13)),
                             ],
@@ -163,6 +171,7 @@ class _TokenScreenState extends State<TokenScreen> {
                         );
                       }
 
+                      if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
                       final allDocs =
                           snapshot.hasData ? snapshot.data!.docs : [];
                       final doneCount = allDocs
@@ -172,13 +181,32 @@ class _TokenScreenState extends State<TokenScreen> {
                           .length;
 
                       String myStatus = 'waiting';
+                      String? ownBookingId;
+                      Map<String, dynamic>? ownBooking;
+                      int myToken = widget.yourToken;
+                      bool leaveAlertEnabled = false;
+                      final user = FirebaseAuth.instance.currentUser;
                       for (final d in allDocs) {
-                        if ((d['token'] as int?) == widget.yourToken) {
+                        final expectedId = widget.bookingId ?? _resolvedBookingId;
+                        if (expectedId != null ? d.id == expectedId : (d['token'] as int?) == widget.yourToken) {
                           myStatus = d['status'] as String;
+                          final data = d.data() as Map<String, dynamic>?;
+                          final owner = data?['ownerUid'];
+                          if (user != null && (owner != null ? owner == user.uid : '+91${data?['phone']}' == user.phoneNumber)) {
+                            ownBookingId = d.id;
+                            _resolvedBookingId = d.id;
+                            ownBooking = data;
+                            myToken = (data?['token'] as int?) ?? widget.yourToken;
+                            leaveAlertEnabled = data?['travelReminderEnabled'] == true;
+                          }
                           break;
                         }
                       }
 
+                      if (widget.bookingId != null && ownBookingId == null) {
+                        return const Center(child: Padding(padding: EdgeInsets.all(24),
+                          child: Text('This appointment is unavailable for today or belongs to another account. Open Appointments for your booking history.')));
+                      }
                       final myBookingDone =
                           myStatus == 'done' || myStatus == 'noshow';
                       final myBookingCancelled = myStatus == 'cancelled';
@@ -197,7 +225,7 @@ class _TokenScreenState extends State<TokenScreen> {
                           : doneCount;
                       final hasStarted = doneCount > 0;
                       final tokensAhead = waitingTokens
-                          .where((t) => t < widget.yourToken)
+                          .where((t) => t < myToken)
                           .length;
 
                       int avgMins = 10;
@@ -239,10 +267,10 @@ class _TokenScreenState extends State<TokenScreen> {
 
                       final arrivalTime =
                           _getArrivalTime(tokensAhead, avgMins, delayMins);
-                      final isMyTurn = tokensAhead <= 0 &&
+                      final isMyTurn = ownBookingId != null && tokensAhead <= 0 &&
                           !myBookingDone &&
                           !myBookingCancelled;
-                      final isNext = tokensAhead == 1 &&
+                      final isNext = ownBookingId != null && tokensAhead == 1 &&
                           !myBookingDone &&
                           !myBookingCancelled;
 
@@ -250,6 +278,15 @@ class _TokenScreenState extends State<TokenScreen> {
                         padding: const EdgeInsets.all(20),
                         child: Column(
                           children: [
+                            if (myBookingDone)
+                              _banner(
+                                icon: myStatus == 'noshow' ? Icons.event_busy_outlined : Icons.check_circle,
+                                text: myStatus == 'noshow'
+                                    ? 'Your token was missed. You can request to rejoin below; reception will decide.'
+                                    : 'Your appointment is completed!',
+                                color: myStatus == 'noshow' ? Colors.orange : Colors.green,
+                              ),
+
                             if (myBookingCancelled)
                               _banner(
                                 icon: Icons.cancel,
@@ -284,15 +321,15 @@ class _TokenScreenState extends State<TokenScreen> {
 
                             Container(
                               width: double.infinity,
-                              padding: const EdgeInsets.all(24),
+                              padding: const EdgeInsets.all(20),
                               decoration: BoxDecoration(
                                 color: myBookingCancelled
                                     ? Colors.grey
-                                    : _kPrimary,
+                                    : AppColors.brand,
                                 borderRadius: BorderRadius.circular(20),
                                 boxShadow: [
                                   BoxShadow(
-                                    color: (myBookingCancelled
+                                    color: ((myBookingCancelled || myBookingDone)
                                             ? Colors.grey
                                             : _kPrimary)
                                         .withValues(alpha: 0.25),
@@ -304,33 +341,35 @@ class _TokenScreenState extends State<TokenScreen> {
                               child: Column(
                                 children: [
                                   Text(
-                                    myBookingCancelled
-                                        ? 'Booking Cancelled'
-                                        : 'Suggested Arrival Time',
+                                    myBookingCancelled ? 'Booking cancelled'
+                                        : myStatus == 'noshow' ? 'Token missed'
+                                        : myBookingDone ? 'Visit completed' : 'Estimated turn',
                                     style: const TextStyle(
-                                        color: Colors.white70, fontSize: 14),
+                                        color: AppColors.muted, fontSize: 14),
                                   ),
                                   const SizedBox(height: 8),
                                   Text(
-                                    myBookingCancelled
+                                    (myBookingCancelled || myBookingDone)
                                         ? '—'
                                         : isMyTurn
                                             ? 'Go Now!'
                                             : arrivalTime,
                                     style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 46,
+                                        color: AppColors.ink,
+                                        fontSize: 42,
                                         fontWeight: FontWeight.bold),
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
-                                    myBookingCancelled
-                                        ? 'Book a new appointment to rejoin the queue'
+                                    myStatus == 'noshow'
+                                        ? 'A new token is assigned only after reception approves'
+                                        : (myBookingCancelled || myBookingDone)
+                                        ? 'You can book another appointment from Home'
                                         : isMyTurn
                                             ? 'Your turn is now'
                                             : 'Estimated wait: ~$waitMinutes minutes',
                                     style: const TextStyle(
-                                        color: Colors.white70, fontSize: 13.5),
+                                        color: AppColors.muted, fontSize: 13.5),
                                     textAlign: TextAlign.center,
                                   ),
                                 ],
@@ -340,10 +379,10 @@ class _TokenScreenState extends State<TokenScreen> {
 
                             Container(
                               width: double.infinity,
-                              padding: const EdgeInsets.all(22),
+                              padding: const EdgeInsets.all(20),
                               decoration: BoxDecoration(
                                 color: cardColor,
-                                borderRadius: BorderRadius.circular(18),
+                                borderRadius: BorderRadius.circular(20),
                                 boxShadow: [
                                   BoxShadow(
                                     color: shadowColor,
@@ -358,38 +397,38 @@ class _TokenScreenState extends State<TokenScreen> {
                                 children: [
                                   Column(
                                     children: [
-                                      Text('Now Serving',
+                                      Text('Now serving',
                                           style: TextStyle(
                                               color: subTextColor,
                                               fontSize: 12.5)),
                                       const SizedBox(height: 4),
-                                      Text(
+                                      MotionSwap(child: Text(key: ValueKey(currentToken), 
                                         hasStarted ? '#$currentToken' : '-',
                                         style: const TextStyle(
                                             fontSize: 30,
                                             fontWeight: FontWeight.bold,
-                                            color: Colors.orange),
-                                      ),
+                                            color: AppColors.brandInk),
+                                      )),
                                     ],
                                   ),
                                   Container(
                                       width: 1, height: 46, color: dividerColor),
                                   Column(
                                     children: [
-                                      Text('Your Token',
+                                      Text('Your token',
                                           style: TextStyle(
                                               color: subTextColor,
                                               fontSize: 12.5)),
                                       const SizedBox(height: 4),
-                                      Text(
-                                        '#${widget.yourToken}',
+                                      MotionSwap(child: Text(key: ValueKey(myToken), 
+                                        '#$myToken',
                                         style: TextStyle(
                                             fontSize: 30,
                                             fontWeight: FontWeight.bold,
                                             color: myBookingCancelled
                                                 ? Colors.grey
                                                 : _kPrimary),
-                                      ),
+                                      )),
                                     ],
                                   ),
                                   Container(
@@ -402,7 +441,7 @@ class _TokenScreenState extends State<TokenScreen> {
                                               fontSize: 12.5)),
                                       const SizedBox(height: 4),
                                       Text(
-                                        myBookingCancelled
+                                        (myBookingCancelled || myBookingDone)
                                             ? '-'
                                             : '${tokensAhead < 0 ? 0 : tokensAhead}',
                                         style: const TextStyle(
@@ -422,7 +461,7 @@ class _TokenScreenState extends State<TokenScreen> {
                               padding: const EdgeInsets.all(14),
                               decoration: BoxDecoration(
                                 color: Colors.green.withValues(alpha: 0.08),
-                                borderRadius: BorderRadius.circular(14),
+                                borderRadius: BorderRadius.circular(16),
                                 border: Border.all(
                                     color:
                                         Colors.green.withValues(alpha: 0.3)),
@@ -443,18 +482,21 @@ class _TokenScreenState extends State<TokenScreen> {
                             ),
                             const SizedBox(height: 24),
 
-                            if (myBookingDone)
-                              _banner(
-                                icon: Icons.check_circle,
-                                text: 'Your appointment is completed!',
-                                color: Colors.green,
-                              ),
 
-                            if (!myBookingDone && !myBookingCancelled)
+
+                            if (ownBookingId != null && ownBooking != null)
+                              AppointmentAttendanceCard(key: ValueKey('attendance-$ownBookingId'),
+                                clinicId: widget.clinicId, bookingId: ownBookingId, booking: ownBooking),
+                            if (myStatus == 'waiting' && ownBookingId != null) ...[
+                              TravelPlanCard(key: ValueKey(ownBookingId), clinicId: widget.clinicId, bookingId: ownBookingId,
+                                waitMinutes: waitMinutes + delayMins, alertsEnabled: leaveAlertEnabled),
+                              const SizedBox(height: 16),
+                            ],
+                            if (!myBookingDone && !myBookingCancelled && ownBookingId != null)
                               SizedBox(
                                 width: double.infinity,
                                 height: 56,
-                                child: OutlinedButton.icon(
+                                child: MotionPress(child: OutlinedButton.icon(
                                   onPressed: _isCancelling
                                       ? null
                                       : () => _cancelBooking(context, today),
@@ -465,10 +507,10 @@ class _TokenScreenState extends State<TokenScreen> {
                                   style: OutlinedButton.styleFrom(
                                     side: const BorderSide(color: Colors.red),
                                     shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(14),
+                                      borderRadius: BorderRadius.circular(16),
                                     ),
                                   ),
-                                ),
+                                )),
                               ),
                           ],
                         ),
@@ -492,49 +534,30 @@ class _TokenScreenState extends State<TokenScreen> {
         content: const Text(
             'Are you sure you want to cancel your appointment?'),
         actions: [
-          TextButton(
+          MotionPress(child: TextButton(
             onPressed: () => Navigator.pop(context),
             child: const Text('No, keep it'),
-          ),
-          ElevatedButton(
+          )),
+          MotionPress(child: ElevatedButton(
             onPressed: () async {
               Navigator.pop(context);
               if (_isCancelling) return;
               setState(() => _isCancelling = true);
 
               try {
-                // IMPORTANT: don't trust a single cached 'myBookingId' from
-                // SharedPreferences here. A phone can have multiple active
-                // bookings today (e.g. one person booking for several
-                // family members), and that cached value only ever points
-                // at whichever booking was created MOST RECENTLY on this
-                // device — not necessarily the one shown on this screen.
-                // Using it directly would silently cancel the wrong
-                // person's appointment. Instead, look up the booking doc
-                // that actually matches THIS screen's token.
-                final bookingQuery = await FirebaseFirestore.instance
-                    .collection('clinic')
-                    .doc(widget.clinicId)
-                    .collection('bookings')
-                    .where('date', isEqualTo: today)
-                    .where('token', isEqualTo: widget.yourToken)
-                    .where('status', isEqualTo: 'waiting')
-                    .limit(1)
-                    .get();
-
-                if (bookingQuery.docs.isEmpty) {
-                  if (!mounted) return;
-                  setState(() => _isCancelling = false);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                        content: Text(
-                            'Could not find this booking. It may have already been updated.')),
-                  );
-                  return;
-                }
-
-                final bookingDoc = bookingQuery.docs.first;
-                await bookingDoc.reference.update({'status': 'cancelled'});
+                final bookingId = widget.bookingId ?? _resolvedBookingId;
+                if (bookingId == null) throw StateError('Appointment unavailable');
+                final bookingRef = FirebaseFirestore.instance.collection('clinic')
+                    .doc(widget.clinicId).collection('bookings').doc(bookingId);
+                await FirebaseFirestore.instance.runTransaction((transaction) async {
+                  final current = (await transaction.get(bookingRef)).data();
+                  final user = FirebaseAuth.instance.currentUser;
+                  if (current == null || user == null || current['date'] != today || current['status'] != 'waiting' ||
+                      (current['ownerUid'] != null ? current['ownerUid'] != user.uid : '+91${current['phone']}' != user.phoneNumber)) {
+                    throw StateError('Appointment changed. Refresh before cancelling.');
+                  }
+                  transaction.update(bookingRef, {'status': 'cancelled'});
+                });
 
                 // Only clear the cached "my last booking" keys if they
                 // were pointing at THIS booking. If they point at a
@@ -542,7 +565,7 @@ class _TokenScreenState extends State<TokenScreen> {
                 // a family member booked afterward — leave them alone so
                 // that booking's cached state isn't wiped out too.
                 final prefs = await SharedPreferences.getInstance();
-                if (prefs.getString('myBookingId') == bookingDoc.id) {
+                if (prefs.getString('myBookingId') == bookingId) {
                   await prefs.remove('myToken');
                   await prefs.remove('mySlot');
                   await prefs.remove('myDate');
@@ -581,7 +604,7 @@ class _TokenScreenState extends State<TokenScreen> {
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
             child: const Text('Yes, cancel',
                 style: TextStyle(color: Colors.white)),
-          ),
+          )),
         ],
       ),
     );

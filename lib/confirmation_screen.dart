@@ -1,9 +1,11 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'app_motion.dart';
+import 'app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'token_screen.dart';
 
-const _kPrimary = Color(0xFF008B8B);
+const _kPrimary = AppColors.brandInk;
 
 class ConfirmationScreen extends StatelessWidget {
   final String name;
@@ -53,39 +55,39 @@ class ConfirmationScreen extends StatelessWidget {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final scaffoldBg =
-        isDark ? theme.scaffoldBackgroundColor : const Color(0xFFF4F6FA);
+        isDark ? theme.scaffoldBackgroundColor : AppColors.canvas;
     final cardColor = theme.cardColor;
     final textColor = theme.colorScheme.onSurface;
     final subTextColor = isDark ? Colors.grey.shade400 : Colors.grey.shade600;
     final shadowColor = isDark
         ? Colors.black.withValues(alpha: 0.4)
-        : Colors.black.withValues(alpha: 0.05);
+        : Colors.black.withValues(alpha: 0.03);
     final dividerColor = isDark ? Colors.grey.shade800 : null;
 
     return Scaffold(
       backgroundColor: scaffoldBg,
       body: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.all(20),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Container(
+              MotionEntrance(child: Container(
                 width: 96,
                 height: 96,
                 decoration: BoxDecoration(
-                  color: _kPrimary,
+                  color: AppColors.brand,
                   shape: BoxShape.circle,
                   boxShadow: [
                     BoxShadow(
-                      color: _kPrimary.withValues(alpha: 0.3),
+                      color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.3),
                       blurRadius: 20,
                       offset: const Offset(0, 8),
                     ),
                   ],
                 ),
-                child: const Icon(Icons.check, color: Colors.white, size: 52),
-              ),
+                child: const Icon(Icons.check, color: AppColors.ink, size: 52),
+              )),
               const SizedBox(height: 24),
               Text(
                 'Booking Confirmed!',
@@ -103,7 +105,7 @@ class ConfirmationScreen extends StatelessWidget {
               const SizedBox(height: 36),
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.all(24),
+                padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
                   color: cardColor,
                   borderRadius: BorderRadius.circular(20),
@@ -124,10 +126,10 @@ class ConfirmationScreen extends StatelessWidget {
                     const SizedBox(height: 8),
                     Text(
                       '#$token',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 60,
                         fontWeight: FontWeight.bold,
-                        color: _kPrimary,
+                        color: Theme.of(context).colorScheme.primary,
                       ),
                     ),
                     Divider(height: 32, color: dividerColor),
@@ -174,47 +176,47 @@ class ConfirmationScreen extends StatelessWidget {
               SizedBox(
                 width: double.infinity,
                 height: 56,
-                child: ElevatedButton(
+                child: MotionPress(child: ElevatedButton(
                   onPressed: () => _openTokenScreen(context),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: _kPrimary,
-                    foregroundColor: Colors.white,
+                    backgroundColor: AppColors.brand,
+                    foregroundColor: AppColors.ink,
                     elevation: 0,
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(16),
                     ),
                   ),
                   child: const Text(
                     'Track Live Queue',
                     style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
                   ),
-                ),
+                )),
               ),
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
                 height: 56,
-                child: OutlinedButton(
+                child: MotionPress(child: OutlinedButton(
                   onPressed: () {
                     Navigator.popUntil(context, (route) {
                       return route.settings.name == '/home' || route.isFirst;
                     });
                   },
                   style: OutlinedButton.styleFrom(
-                    side: const BorderSide(color: _kPrimary),
+                    side: BorderSide(color: Theme.of(context).colorScheme.primary),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(16),
                     ),
                   ),
-                  child: const Text(
+                  child: Text(
                     'Back to Home',
                     style: TextStyle(
                       fontSize: 17,
-                      color: _kPrimary,
+                      color: Theme.of(context).colorScheme.primary,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
-                ),
+                )),
               ),
             ],
           ),

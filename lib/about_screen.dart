@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'app_motion.dart';
+import 'app_theme.dart';
 import 'privacy_policy_screen.dart';
 import 'terms_screen.dart';
 
-const _kPrimary = Color(0xFF008B8B);
+const _kPrimary = AppColors.brandInk;
 
 class AboutScreen extends StatelessWidget {
   const AboutScreen({super.key});
@@ -21,19 +23,19 @@ class AboutScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: scaffoldBg,
       appBar: AppBar(
-        backgroundColor: _kPrimary,
+        backgroundColor: AppColors.brand,
         elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.white),
+        leading: MotionPress(child: IconButton(
+          icon: const Icon(Icons.arrow_back, color: AppColors.ink),
           onPressed: () => Navigator.pop(context),
-        ),
+        )),
         title: const Text('About',
             style: TextStyle(
-                color: Colors.white, fontWeight: FontWeight.bold)),
+                color: AppColors.ink, fontWeight: FontWeight.bold)),
       ),
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.all(20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -44,7 +46,7 @@ class AboutScreen extends StatelessWidget {
                       width: 88,
                       height: 88,
                       decoration: BoxDecoration(
-                        color: _kPrimary,
+                        color: AppColors.brand,
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: const Center(
@@ -97,8 +99,8 @@ class AboutScreen extends StatelessWidget {
                 title: 'Contact & Support',
                 child: Row(
                   children: [
-                    const Icon(Icons.email_outlined,
-                        color: _kPrimary, size: 18),
+                    Icon(Icons.email_outlined,
+                        color: Theme.of(context).colorScheme.primary, size: 18),
                     const SizedBox(width: 8),
                     Text('queuedoc.app@gmail.com',
                         style: TextStyle(fontSize: 14, color: textColor)),
@@ -114,8 +116,8 @@ class AboutScreen extends StatelessWidget {
                   children: [
                     ListTile(
                       contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.privacy_tip_outlined,
-                          color: _kPrimary),
+                      leading: Icon(Icons.privacy_tip_outlined,
+                          color: Theme.of(context).colorScheme.primary),
                       title: Text('Privacy Policy',
                           style: TextStyle(fontSize: 14, color: textColor)),
                       trailing: Icon(Icons.arrow_forward_ios,
@@ -130,8 +132,8 @@ class AboutScreen extends StatelessWidget {
                     Divider(height: 1, color: subTextColor.withValues(alpha: 0.3)),
                     ListTile(
                       contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.description_outlined,
-                          color: _kPrimary),
+                      leading: Icon(Icons.description_outlined,
+                          color: Theme.of(context).colorScheme.primary),
                       title: Text('Terms & Conditions',
                           style: TextStyle(fontSize: 14, color: textColor)),
                       trailing: Icon(Icons.arrow_forward_ios,
@@ -216,7 +218,7 @@ class _DevRow extends StatelessWidget {
     final textColor = Theme.of(context).colorScheme.onSurface;
     return Row(
       children: [
-        const Icon(Icons.person_outline, color: _kPrimary, size: 18),
+        Icon(Icons.person_outline, color: Theme.of(context).colorScheme.primary, size: 18),
         const SizedBox(width: 8),
         Text(name, style: TextStyle(fontSize: 14, color: textColor)),
       ],

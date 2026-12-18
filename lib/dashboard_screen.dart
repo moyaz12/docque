@@ -1,5 +1,8 @@
+import 'appointment_attendance.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'app_motion.dart';
+import 'app_theme.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -8,7 +11,7 @@ import 'package:cunning_document_scanner/cunning_document_scanner.dart';
 import 'package:intl/intl.dart';
 import 'dart:io';
 
-const _kPrimary = Color(0xFF008B8B);
+const _kPrimary = AppColors.brandInk;
 
 class DashboardScreen extends StatefulWidget {
   final String clinicId;
@@ -32,7 +35,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 
-  String get _today => DateFormat('yyyy-MM-dd').format(DateTime.now());
+  String get _today => clinicToday();
 
   @override
   void initState() {
@@ -68,14 +71,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final scaffoldBg =
-        isDark ? theme.scaffoldBackgroundColor : const Color(0xFFF4F6FA);
+        isDark ? theme.scaffoldBackgroundColor : AppColors.canvas;
     final cardColor = theme.cardColor;
     final textColor = theme.colorScheme.onSurface;
     final subTextColor = isDark ? Colors.grey.shade400 : Colors.grey;
     final hintColor = isDark ? Colors.grey.shade500 : Colors.grey.shade400;
     final shadowColor = isDark
         ? Colors.black.withValues(alpha: 0.4)
-        : Colors.black.withValues(alpha: 0.05);
+        : Colors.black.withValues(alpha: 0.03);
     final inactiveCardColor =
         isDark ? Colors.grey.shade800 : Colors.grey.shade100;
     final inactiveBorderColor =
@@ -92,9 +95,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return Scaffold(
       backgroundColor: scaffoldBg,
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: _kPrimary,
-        icon: const Icon(Icons.person_add, color: Colors.white),
-        label: const Text('Add Walk-in', style: TextStyle(color: Colors.white)),
+        backgroundColor: AppColors.brand,
+        icon: const Icon(Icons.person_add, color: AppColors.ink),
+        label: const Text('Add Walk-in', style: TextStyle(color: AppColors.ink)),
         onPressed: () => _addWalkIn(context, today),
       ),
       body: SafeArea(
@@ -104,10 +107,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
               width: double.infinity,
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
               decoration: const BoxDecoration(
-                color: _kPrimary,
+                color: AppColors.brand,
                 borderRadius: BorderRadius.only(
-                  bottomLeft: Radius.circular(28),
-                  bottomRight: Radius.circular(28),
+                  bottomLeft: Radius.circular(24),
+                  bottomRight: Radius.circular(24),
                 ),
               ),
               child: Column(
@@ -121,10 +124,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           padding: const EdgeInsets.all(8),
                           decoration: BoxDecoration(
                             color: Colors.white.withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(10),
+                            borderRadius: BorderRadius.circular(16),
                           ),
                           child: const Icon(Icons.arrow_back,
-                              color: Colors.white, size: 22),
+                              color: AppColors.ink, size: 22),
                         ),
                       ),
                       const Spacer(),
@@ -203,7 +206,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   const Text(
                     'Staff Dashboard',
                     style: TextStyle(
-                      color: Colors.white,
+                      color: AppColors.ink,
                       fontSize: 22,
                       fontWeight: FontWeight.bold,
                     ),
@@ -286,7 +289,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           padding: const EdgeInsets.symmetric(vertical: 16),
                           decoration: BoxDecoration(
                             color: cardColor,
-                            borderRadius: BorderRadius.circular(18),
+                            borderRadius: BorderRadius.circular(20),
                             boxShadow: [
                               BoxShadow(
                                 color: shadowColor,
@@ -328,7 +331,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         child: Container(
                           decoration: BoxDecoration(
                             color: cardColor,
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(16),
                             boxShadow: [
                               BoxShadow(
                                 color: shadowColor,
@@ -346,23 +349,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               hintText: 'Search by name or token...',
                               hintStyle: TextStyle(color: hintColor),
                               prefixIcon:
-                                  const Icon(Icons.search, color: _kPrimary),
+                                  Icon(Icons.search, color: Theme.of(context).colorScheme.primary),
                               suffixIcon: _searchQuery.isEmpty
                                   ? null
-                                  : IconButton(
+                                  : MotionPress(child: IconButton(
                                       icon: const Icon(Icons.clear,
                                           color: Colors.grey),
                                       onPressed: () {
                                         _searchController.clear();
                                         setState(() => _searchQuery = '');
                                       },
-                                    ),
+                                    )),
                               filled: true,
                               fillColor: cardColor,
                               contentPadding:
                                   const EdgeInsets.symmetric(vertical: 14),
                               border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(14),
+                                borderRadius: BorderRadius.circular(16),
                                 borderSide: BorderSide.none,
                               ),
                             ),
@@ -377,7 +380,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               Expanded(
                                 child: SizedBox(
                                   height: 56,
-                                  child: ElevatedButton.icon(
+                                  child: MotionPress(child: ElevatedButton.icon(
                                     onPressed: () {
                                       showDialog(
                                         context: context,
@@ -387,12 +390,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                             'Mark #${waiting.first['token']} ${waiting.first['name']} as done?',
                                           ),
                                           actions: [
-                                            TextButton(
+                                            MotionPress(child: TextButton(
                                               onPressed: () =>
                                                   Navigator.pop(context),
                                               child: const Text('Cancel'),
-                                            ),
-                                            ElevatedButton(
+                                            )),
+                                            MotionPress(child: ElevatedButton(
                                               onPressed: () async {
                                                 Navigator.pop(context);
                                                 try {
@@ -437,9 +440,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                               child: const Text(
                                                 'Yes, Done',
                                                 style: TextStyle(
-                                                    color: Colors.white),
+                                                    color: AppColors.ink),
                                               ),
-                                            ),
+                                            )),
                                           ],
                                         ),
                                       );
@@ -450,53 +453,37 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                     ),
                                     style: ElevatedButton.styleFrom(
                                       backgroundColor: Colors.green,
-                                      foregroundColor: Colors.white,
+                                      foregroundColor: AppColors.ink,
                                       shape: RoundedRectangleBorder(
                                         borderRadius: BorderRadius.circular(12),
                                       ),
                                     ),
-                                  ),
+                                  )),
                                 ),
                               ),
                               const SizedBox(width: 12),
                               SizedBox(
                                 height: 56,
-                                child: ElevatedButton.icon(
+                                child: MotionPress(child: ElevatedButton.icon(
                                   onPressed: () {
                                     showDialog(
                                       context: context,
                                       builder: (context) => AlertDialog(
                                         title: const Text('Mark as No-show?'),
                                         content: Text(
-                                          'Mark #${waiting.first['token']} ${waiting.first['name']} as no-show?',
+                                          'Mark #${waiting.first['token']} ${waiting.first['name']} as no-show? This removes the token from the waiting queue and alerts the patient if notifications are enabled.',
                                         ),
                                         actions: [
-                                          TextButton(
+                                          MotionPress(child: TextButton(
                                             onPressed: () =>
                                                 Navigator.pop(context),
                                             child: const Text('Cancel'),
-                                          ),
-                                          ElevatedButton(
+                                          )),
+                                          MotionPress(child: ElevatedButton(
                                             onPressed: () async {
                                               Navigator.pop(context);
                                               try {
-                                                final doc = await _firestore
-                                                    .collection('clinic')
-                                                    .doc(widget.clinicId)
-                                                    .collection('bookings')
-                                                    .doc(waiting.first.id)
-                                                    .get();
-                                                if (doc['status'] !=
-                                                    'waiting') {
-                                                  return;
-                                                }
-                                                await _firestore
-                                                    .collection('clinic')
-                                                    .doc(widget.clinicId)
-                                                    .collection('bookings')
-                                                    .doc(waiting.first.id)
-                                                    .update(
-                                                        {'status': 'noshow'});
+                                                await _updateBookingStatus(context, waiting.first, 'noshow');
                                               } catch (e) {
                                                 debugPrint(
                                                     '[Dashboard] mark noshow failed: $e');
@@ -517,9 +504,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                             child: const Text(
                                               'Yes, No-show',
                                               style: TextStyle(
-                                                  color: Colors.white),
+                                                  color: AppColors.ink),
                                             ),
-                                          ),
+                                          )),
                                         ],
                                       ),
                                     );
@@ -528,12 +515,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                   label: const Text('No-show'),
                                   style: ElevatedButton.styleFrom(
                                     backgroundColor: Colors.red,
-                                    foregroundColor: Colors.white,
+                                    foregroundColor: AppColors.ink,
                                     shape: RoundedRectangleBorder(
                                       borderRadius: BorderRadius.circular(12),
                                     ),
                                   ),
-                                ),
+                                )),
                               ),
                             ],
                           ),
@@ -571,12 +558,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
                                   final data =
                                       booking.data() as Map<String, dynamic>;
-                                  final prescriptionUrl =
-                                      data['prescriptionUrl'] as String?;
+                                  final prescriptionUrl = data['prescriptionUrl'] as String?;
+                                  if (status == 'waiting' && data['checkInStatus'] == 'requested') statusText = 'Check-in requested';
+                                  if (status == 'waiting' && data['checkInStatus'] == 'confirmed') statusText = 'Checked in';
+                                  if (status == 'noshow' && data['rejoinStatus'] == 'requested') statusText = 'Return requested';
 
                                   return GestureDetector(
                                     onTap: () {
-                                      if (status == 'waiting') {
+                                      if (status == 'waiting' || status == 'noshow') {
                                         _showBookingActions(context, booking);
                                       } else if (status == 'done') {
                                         _showPrescriptionActions(
@@ -585,6 +574,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                     },
                                     onLongPress: () {
                                       if (status == 'waiting') return;
+                                      if (status == 'noshow') {
+                                        _showBookingActions(context, booking);
+                                        return;
+                                      }
                                       showDialog(
                                         context: context,
                                         builder: (context) => AlertDialog(
@@ -593,12 +586,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                             'Move #${booking['token']} ${booking['name']} back to waiting?',
                                           ),
                                           actions: [
-                                            TextButton(
+                                            MotionPress(child: TextButton(
                                               onPressed: () =>
                                                   Navigator.pop(context),
                                               child: const Text('Cancel'),
-                                            ),
-                                            ElevatedButton(
+                                            )),
+                                            MotionPress(child: ElevatedButton(
                                               onPressed: () async {
                                                 Navigator.pop(context);
                                                 try {
@@ -636,14 +629,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                                 }
                                               },
                                               style: ElevatedButton.styleFrom(
-                                                backgroundColor: _kPrimary,
+                                                backgroundColor: AppColors.brand,
                                               ),
                                               child: const Text(
                                                 'Yes, Undo',
                                                 style: TextStyle(
-                                                    color: Colors.white),
+                                                    color: AppColors.ink),
                                               ),
-                                            ),
+                                            )),
                                           ],
                                         ),
                                       );
@@ -720,13 +713,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                                 children: [
                                                   if (status == 'done' &&
                                                       prescriptionUrl != null)
-                                                    const Padding(
+                                                    Padding(
                                                       padding: EdgeInsets.only(
                                                           right: 6),
                                                       child: Icon(
                                                         Icons.description,
                                                         size: 14,
-                                                        color: _kPrimary,
+                                                        color: Theme.of(context).colorScheme.primary,
                                                       ),
                                                     ),
                                                   Container(
@@ -821,11 +814,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
               child: Row(
                 children: [
                   CircleAvatar(
-                    backgroundColor: _kPrimary,
+                    backgroundColor: AppColors.brand,
                     child: Text(
                       '#${booking['token']}',
                       style: const TextStyle(
-                        color: Colors.white,
+                        color: AppColors.ink,
                         fontSize: 13,
                         fontWeight: FontWeight.bold,
                       ),
@@ -847,7 +840,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             const Divider(height: 1),
             if (prescriptionUrl != null)
               ListTile(
-                leading: const Icon(Icons.visibility_outlined, color: _kPrimary),
+                leading: Icon(Icons.visibility_outlined, color: Theme.of(context).colorScheme.primary),
                 title: const Text('View Prescription'),
                 onTap: () {
                   Navigator.pop(context);
@@ -856,7 +849,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ListTile(
               leading:
-                  const Icon(Icons.document_scanner_outlined, color: _kPrimary),
+                  Icon(Icons.document_scanner_outlined, color: Theme.of(context).colorScheme.primary),
               title: Text(
                 prescriptionUrl == null
                     ? 'Scan & Upload Prescription'
@@ -900,10 +893,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               ),
             ),
-            TextButton(
+            MotionPress(child: TextButton(
               onPressed: () => Navigator.pop(context),
               child: const Text('Close'),
-            ),
+            )),
           ],
         ),
       ),
@@ -939,8 +932,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       showDialog(
         context: context,
         barrierDismissible: false,
-        builder: (_) => const Center(
-          child: CircularProgressIndicator(color: _kPrimary),
+        builder: (_) => Center(
+          child: CircularProgressIndicator(color: Theme.of(context).colorScheme.primary),
         ),
       );
     }
@@ -984,11 +977,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
   ) {
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (context) => SafeArea(
-        child: Column(
+        child: SingleChildScrollView(child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Padding(
@@ -996,11 +990,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
               child: Row(
                 children: [
                   CircleAvatar(
-                    backgroundColor: _kPrimary,
+                    backgroundColor: AppColors.brand,
                     child: Text(
                       '#${booking['token']}',
                       style: const TextStyle(
-                        color: Colors.white,
+                        color: AppColors.ink,
                         fontSize: 13,
                         fontWeight: FontWeight.bold,
                       ),
@@ -1020,7 +1014,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ),
             const Divider(height: 1),
-            ListTile(
+            StaffAttendanceActions(app: widget.staffApp, clinicId: widget.clinicId, bookingId: booking.id),
+            if (booking['status'] == 'waiting') ListTile(
               leading: const Icon(Icons.check_circle, color: Colors.green),
               title: const Text('Mark as Done'),
               onTap: () async {
@@ -1033,7 +1028,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 );
               },
             ),
-            ListTile(
+            if (booking['status'] == 'waiting') ListTile(
               leading: const Icon(Icons.person_off, color: Colors.red),
               title: const Text('Mark as No-show'),
               onTap: () async {
@@ -1041,7 +1036,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 await _updateBookingStatus(context, booking, 'noshow');
               },
             ),
-            ListTile(
+            if (booking['status'] == 'waiting') ListTile(
               leading: const Icon(Icons.cancel_outlined, color: Colors.grey),
               title: const Text('Cancel Booking'),
               onTap: () async {
@@ -1052,7 +1047,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             const SizedBox(height: 8),
           ],
         ),
-      ),
+      )),
     );
   }
 
@@ -1063,21 +1058,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
     Map<String, dynamic>? extra,
   }) async {
     try {
-      final doc = await _firestore
-          .collection('clinic')
-          .doc(widget.clinicId)
-          .collection('bookings')
-          .doc(booking.id)
-          .get();
-      if (doc['status'] != 'waiting') {
-        return;
-      }
-      await _firestore
-          .collection('clinic')
-          .doc(widget.clinicId)
-          .collection('bookings')
-          .doc(booking.id)
-          .update({'status': newStatus, if (extra != null) ...extra});
+      final reference = booking.reference;
+      await _firestore.runTransaction((transaction) async {
+        final current = await transaction.get(reference);
+        if (!current.exists || current['status'] != 'waiting') return;
+        transaction.update(reference, {
+          'status': newStatus,
+          if (newStatus == 'noshow') ...{'noShowAt': FieldValue.serverTimestamp(), 'rejoinStatus': 'none', 'checkInStatus': 'none'},
+          if (extra != null) ...extra,
+        });
+      });
     } catch (e) {
       debugPrint('[Dashboard] update status failed: $e');
       if (!context.mounted) return;
@@ -1121,11 +1111,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ],
             ),
             actions: [
-              TextButton(
+              MotionPress(child: TextButton(
                 onPressed: () => Navigator.pop(context),
                 child: const Text('Cancel'),
-              ),
-              ElevatedButton(
+              )),
+              MotionPress(child: ElevatedButton(
                 onPressed: () async {
                   try {
                     await _firestore
@@ -1162,12 +1152,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     );
                   }
                 },
-                style: ElevatedButton.styleFrom(backgroundColor: _kPrimary),
+                style: ElevatedButton.styleFrom(backgroundColor: AppColors.brand),
                 child: const Text(
                   'Send Alert',
-                  style: TextStyle(color: Colors.white),
+                  style: TextStyle(color: AppColors.ink),
                 ),
-              ),
+              )),
             ],
           ),
         );
@@ -1186,11 +1176,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
           decoration: const InputDecoration(hintText: 'Patient name'),
         ),
         actions: [
-          TextButton(
+          MotionPress(child: TextButton(
             onPressed: () => Navigator.pop(context),
             child: const Text('Cancel'),
-          ),
-          ElevatedButton(
+          )),
+          MotionPress(child: ElevatedButton(
             onPressed: () async {
               final walkInName = nameController.text.trim();
               if (walkInName.isEmpty ||
@@ -1261,9 +1251,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 );
               }
             },
-            style: ElevatedButton.styleFrom(backgroundColor: _kPrimary),
-            child: const Text('Add', style: TextStyle(color: Colors.white)),
-          ),
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.brand),
+            child: const Text('Add', style: TextStyle(color: AppColors.ink)),
+          )),
         ],
       ),
     ).whenComplete(nameController.dispose);
@@ -1294,7 +1284,7 @@ class _HeaderIconButton extends StatelessWidget {
           padding: const EdgeInsets.all(8),
           decoration: BoxDecoration(
             color: Colors.white.withValues(alpha: 0.15),
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(16),
           ),
           child: Icon(icon, color: iconColor, size: 20),
         ),

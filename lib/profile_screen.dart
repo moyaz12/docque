@@ -1,13 +1,35 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'consultation_notifications.dart';
+import 'session_preferences.dart';
+import 'app_motion.dart';
+import 'app_theme.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'main.dart';
 import 'staff_login_screen.dart';
 import 'about_screen.dart';
+import 'consultation_screens.dart';
 
-const _kPrimary = Color(0xFF008B8B);
+// ---- Palette (sky blue + deep navy) ----
+const _kPrimary = AppColors.brandInk;
+const _kBg = AppColors.canvas;
+const _kSurface = Color(0xFFFFFFFF);
+const _kTint = AppColors.tint;
+const _kText = AppColors.ink;
+const _kTextSecondary = AppColors.muted;
+const _kDanger = Color(0xFFE5484D);
+// Darker danger shade: AA contrast for text on white and for white text on fill.
+const _kDangerText = Color(0xFFB3282D);
+const _kBorder = AppColors.border;
+
+const _kHeaderGradient = LinearGradient(
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+  colors: [AppColors.brand, AppColors.brand],
+);
 
 class ProfileScreen extends StatefulWidget {
   final String phone;
@@ -62,11 +84,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
         ),
         actions: [
-          TextButton(
+          MotionPress(child: TextButton(
             onPressed: () => Navigator.pop(context),
+            style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.primary),
             child: const Text('Cancel'),
-          ),
-          ElevatedButton(
+          )),
+          MotionPress(child: ElevatedButton(
             onPressed: () async {
               final newName = controller.text.trim();
               if (newName.isEmpty || newName.length < 2) {
@@ -92,9 +115,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 );
               }
             },
-            style: ElevatedButton.styleFrom(backgroundColor: _kPrimary),
-            child: const Text('Save', style: TextStyle(color: Colors.white)),
-          ),
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.brand),
+            child: const Text('Save', style: TextStyle(color: AppColors.ink)),
+          )),
         ],
       ),
     ).whenComplete(controller.dispose);
@@ -111,11 +134,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
           'Include your registered phone number so we can locate and remove your records.',
         ),
         actions: [
-          TextButton(
+          MotionPress(child: TextButton(
             onPressed: () => Navigator.pop(context),
+            style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.primary),
             child: const Text('Close'),
-          ),
-          ElevatedButton(
+          )),
+          MotionPress(child: ElevatedButton(
             onPressed: () async {
               try {
                 await Clipboard.setData(const ClipboardData(text: email));
@@ -134,12 +158,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 );
               }
             },
-            style: ElevatedButton.styleFrom(backgroundColor: _kPrimary),
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.brand),
             child: const Text(
               'Copy Email',
-              style: TextStyle(color: Colors.white),
+              style: TextStyle(color: AppColors.ink),
             ),
-          ),
+          )),
         ],
       ),
     );
@@ -152,21 +176,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
         title: const Text('Logout?'),
         content: const Text('Are you sure you want to logout?'),
         actions: [
-          TextButton(
+          MotionPress(child: TextButton(
             onPressed: () => Navigator.pop(context),
+            style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.primary),
             child: const Text('Cancel'),
-          ),
-          ElevatedButton(
+          )),
+          MotionPress(child: ElevatedButton(
             onPressed: () async {
               try {
+                await ConsultationNotifications.unregister(Firebase.app());
                 await FirebaseAuth.instance.signOut();
                 final prefs = await SharedPreferences.getInstance();
-                // Preserve dark-mode preference across logout.
-                final wasDarkMode = prefs.getBool('isDarkMode');
-                await prefs.clear();
-                if (wasDarkMode != null) {
-                  await prefs.setBool('isDarkMode', wasDarkMode);
-                }
+                await clearPatientPreferences(prefs);
               } catch (e) {
                 debugPrint('[ProfileScreen] logout failed: $e');
                 if (!context.mounted) return;
@@ -185,12 +206,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 (route) => false,
               );
             },
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            style: ElevatedButton.styleFrom(backgroundColor: _kDangerText),
             child: const Text(
               'Logout',
               style: TextStyle(color: Colors.white),
             ),
-          ),
+          )),
         ],
       ),
     );
@@ -214,48 +235,54 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final scaffoldBg =
-        isDark ? theme.scaffoldBackgroundColor : const Color(0xFFF5F7FF);
-    final cardColor = theme.cardColor;
-    final textColor = theme.colorScheme.onSurface;
-    final subTextColor = isDark ? Colors.grey.shade400 : Colors.grey;
+    final scaffoldBg = isDark ? theme.scaffoldBackgroundColor : _kBg;
+    final cardColor = isDark ? theme.cardColor : _kSurface;
+    final textColor = isDark ? theme.colorScheme.onSurface : _kText;
+    final subTextColor = isDark ? Colors.grey.shade400 : _kTextSecondary;
+    final iconBg = isDark ? Colors.grey.shade800 : _kTint;
     final shadowColor = isDark
         ? Colors.black.withValues(alpha: 0.4)
-        : Colors.black.withValues(alpha: 0.06);
-    final deleteBorderColor =
-        isDark ? Colors.grey.shade700 : Colors.grey.shade400;
-    final deleteTextColor = isDark ? Colors.grey.shade400 : Colors.grey;
-    final dividerColor = isDark ? Colors.grey.shade800 : Colors.grey.shade200;
+        : _kPrimary.withValues(alpha: 0.04);
+    final deleteBorderColor = isDark ? Colors.grey.shade700 : _kBorder;
+    final deleteTextColor = subTextColor;
+    final dividerColor = isDark ? Colors.grey.shade800 : _kBorder;
+    final logoutColor = isDark ? _kDanger : _kDangerText;
 
     final body = SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Center(
             child: Column(
               children: [
-                const CircleAvatar(
-                  radius: 44,
-                  backgroundColor: _kPrimary,
-                  child: Icon(Icons.person, color: Colors.white, size: 44),
+                Container(
+                  width: 88,
+                  height: 88,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: _kHeaderGradient,
+                  ),
+                  child:
+                      const Icon(Icons.person, color: AppColors.ink, size: 44),
                 ),
                 const SizedBox(height: 16),
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
+                    Flexible(child: Text(
                       (_name == null || _name!.isEmpty) ? 'Patient' : _name!,
+                      maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.bold,
                         color: textColor,
                       ),
-                    ),
+                    )),
                     const SizedBox(width: 6),
                     GestureDetector(
                       onTap: _editName,
-                      child: const Icon(Icons.edit, size: 18, color: _kPrimary),
+                      child: Icon(Icons.edit, size: 18, color: Theme.of(context).colorScheme.primary),
                     ),
                   ],
                 ),
@@ -269,6 +296,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
           const SizedBox(height: 32),
 
+          Card(elevation: 0, child: ListTile(
+            leading: const Icon(Icons.medical_services_outlined),
+            title: const Text('Doctor sign-in'),
+            subtitle: const Text('Manage your online consultations'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DoctorChatLogin())),
+          )),
+          const SizedBox(height: 16),
           // ---- Account Details ----
           Container(
             width: double.infinity,
@@ -302,8 +337,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   value: '+91 ${widget.phone}',
                   textColor: textColor,
                   subTextColor: subTextColor,
+                  iconBg: iconBg,
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
                 _InfoRow(
                   icon: Icons.badge_outlined,
                   label: 'Name',
@@ -312,6 +348,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       : _name!,
                   textColor: textColor,
                   subTextColor: subTextColor,
+                  iconBg: iconBg,
                 ),
               ],
             ),
@@ -360,28 +397,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           : Icons.dark_mode_outlined,
                       label: 'Dark Mode',
                       textColor: textColor,
+                      iconBg: iconBg,
                       trailing: Switch(
                         value: isDarkMode,
                         activeThumbColor: _kPrimary,
+                        activeTrackColor: isDark ? null : _kTint,
                         onChanged: (value) => toggleDarkMode(value),
                       ),
                       onTap: () => toggleDarkMode(!isDarkMode),
                     );
                   },
                 ),
-                Divider(height: 1, indent: 56, color: dividerColor),
+                Divider(height: 1, indent: 70, color: dividerColor),
                 _SettingsTile(
                   icon: Icons.admin_panel_settings_outlined,
                   label: 'Staff Login',
                   textColor: textColor,
+                  iconBg: iconBg,
                   trailing: Icon(Icons.chevron_right, color: subTextColor),
                   onTap: _openStaffLogin,
                 ),
-                Divider(height: 1, indent: 56, color: dividerColor),
+                Divider(height: 1, indent: 70, color: dividerColor),
                 _SettingsTile(
                   icon: Icons.info_outline,
                   label: 'About',
                   textColor: textColor,
+                  iconBg: iconBg,
                   trailing: Icon(Icons.chevron_right, color: subTextColor),
                   onTap: _openAbout,
                 ),
@@ -391,29 +432,33 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
 
           const SizedBox(height: 24),
+          // Danger: red border/icon, darker red text for contrast.
           SizedBox(
             width: double.infinity,
             height: 56,
-            child: OutlinedButton.icon(
+            child: MotionPress(child: OutlinedButton.icon(
               onPressed: _logout,
-              icon: const Icon(Icons.logout, color: Colors.red),
-              label: const Text(
+              icon: Icon(Icons.logout, color: logoutColor),
+              label: Text(
                 'Logout',
-                style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
+                style: TextStyle(
+                  color: logoutColor,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
               style: OutlinedButton.styleFrom(
-                side: const BorderSide(color: Colors.red),
+                side: BorderSide(color: logoutColor),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),
               ),
-            ),
+            )),
           ),
           const SizedBox(height: 12),
           SizedBox(
             width: double.infinity,
             height: 56,
-            child: OutlinedButton.icon(
+            child: MotionPress(child: OutlinedButton.icon(
               onPressed: _requestDeletion,
               icon: Icon(Icons.delete_outline, color: deleteTextColor),
               label: Text(
@@ -429,7 +474,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   borderRadius: BorderRadius.circular(12),
                 ),
               ),
-            ),
+            )),
           ),
         ],
       ),
@@ -445,16 +490,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 width: double.infinity,
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
                 decoration: const BoxDecoration(
-                  color: _kPrimary,
+                  gradient: _kHeaderGradient,
                   borderRadius: BorderRadius.only(
-                    bottomLeft: Radius.circular(28),
-                    bottomRight: Radius.circular(28),
+                    bottomLeft: Radius.circular(24),
+                    bottomRight: Radius.circular(24),
                   ),
                 ),
                 child: const Text(
                   'My Profile',
                   style: TextStyle(
-                    color: Colors.white,
+                    color: AppColors.ink,
                     fontSize: 20,
                     fontWeight: FontWeight.bold,
                   ),
@@ -470,15 +515,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
     return Scaffold(
       backgroundColor: scaffoldBg,
       appBar: AppBar(
-        backgroundColor: _kPrimary,
+        backgroundColor: Colors.transparent,
         elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.white),
-          onPressed: () => Navigator.pop(context),
+        flexibleSpace: Container(
+          decoration: const BoxDecoration(gradient: _kHeaderGradient),
         ),
+        leading: MotionPress(child: IconButton(
+          icon: const Icon(Icons.arrow_back, color: AppColors.ink),
+          onPressed: () => Navigator.pop(context),
+        )),
         title: const Text(
           'My Profile',
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+          style: TextStyle(color: AppColors.ink, fontWeight: FontWeight.bold),
         ),
       ),
       body: SafeArea(child: body),
@@ -492,6 +540,7 @@ class _InfoRow extends StatelessWidget {
   final String value;
   final Color textColor;
   final Color subTextColor;
+  final Color iconBg;
 
   const _InfoRow({
     required this.icon,
@@ -499,13 +548,22 @@ class _InfoRow extends StatelessWidget {
     required this.value,
     required this.textColor,
     required this.subTextColor,
+    required this.iconBg,
   });
 
   @override
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Icon(icon, color: _kPrimary, size: 20),
+        Container(
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(
+            color: iconBg,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Icon(icon, color: Theme.of(context).colorScheme.primary, size: 20),
+        ),
         const SizedBox(width: 12),
         Expanded(
           child: Column(
@@ -532,6 +590,7 @@ class _SettingsTile extends StatelessWidget {
   final IconData icon;
   final String label;
   final Color textColor;
+  final Color iconBg;
   final Widget trailing;
   final VoidCallback onTap;
 
@@ -539,6 +598,7 @@ class _SettingsTile extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.textColor,
+    required this.iconBg,
     required this.trailing,
     required this.onTap,
   });
@@ -548,11 +608,19 @@ class _SettingsTile extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
         child: Row(
           children: [
-            Icon(icon, color: _kPrimary, size: 22),
-            const SizedBox(width: 16),
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: iconBg,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Icon(icon, color: Theme.of(context).colorScheme.primary, size: 20),
+            ),
+            const SizedBox(width: 14),
             Expanded(
               child: Text(
                 label,

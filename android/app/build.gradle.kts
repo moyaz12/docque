@@ -29,7 +29,7 @@ android {
         applicationId = "com.docqueue.app"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
-        versionCode = 26
+        versionCode = 28
         versionName = "1.0.9"
     }
 

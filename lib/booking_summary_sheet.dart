@@ -1,7 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'app_motion.dart';
+import 'app_theme.dart';
 
-const _kPrimary = Color(0xFF008B8B);
+const _kPrimary = AppColors.brandInk;
 
 class BookingSummarySheet extends StatefulWidget {
   final String clinicName;
@@ -58,10 +60,10 @@ class _BookingSummarySheetState extends State<BookingSummarySheet> {
             'Something went wrong while starting payment. Please try again.',
           ),
           actions: [
-            TextButton(
+            MotionPress(child: TextButton(
               onPressed: () => Navigator.pop(context),
               child: const Text('OK'),
-            ),
+            )),
           ],
         ),
       );
@@ -144,8 +146,8 @@ class _BookingSummarySheetState extends State<BookingSummarySheet> {
                         width: 40,
                         height: 40,
                         decoration: BoxDecoration(
-                          color: _kPrimary,
-                          borderRadius: BorderRadius.circular(10),
+                          color: AppColors.brand,
+                          borderRadius: BorderRadius.circular(16),
                         ),
                         child: Center(
                           child: Text(
@@ -155,7 +157,7 @@ class _BookingSummarySheetState extends State<BookingSummarySheet> {
                                   : widget.clinicName,
                             ),
                             style: const TextStyle(
-                              color: Colors.white,
+                              color: AppColors.ink,
                               fontWeight: FontWeight.bold,
                             ),
                           ),
@@ -275,14 +277,14 @@ class _BookingSummarySheetState extends State<BookingSummarySheet> {
             SizedBox(
               width: double.infinity,
               height: 54,
-              child: ElevatedButton(
+              child: MotionPress(child: ElevatedButton(
                 onPressed: _isLoading ? null : _handleConfirm,
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: _kPrimary,
-                  foregroundColor: Colors.white,
+                  backgroundColor: AppColors.brand,
+                  foregroundColor: AppColors.ink,
                   elevation: 0,
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(16),
                   ),
                 ),
                 child: _isLoading
@@ -301,7 +303,7 @@ class _BookingSummarySheetState extends State<BookingSummarySheet> {
                           fontWeight: FontWeight.bold,
                         ),
                       ),
-              ),
+              )),
             ),
           ],
         ),
@@ -332,7 +334,7 @@ class _PaymentOptionTile extends StatelessWidget {
         color: selected
             ? _kPrimary.withValues(alpha: isDark ? 0.18 : 0.08)
             : Colors.transparent,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: selected
               ? _kPrimary
@@ -354,7 +356,7 @@ class _PaymentOptionTile extends StatelessWidget {
             ),
           ),
           if (selected)
-            const Icon(Icons.check_circle, color: _kPrimary, size: 18),
+            Icon(Icons.check_circle, color: Theme.of(context).colorScheme.primary, size: 18),
         ],
       ),
     );

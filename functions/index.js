@@ -143,162 +143,237 @@ exports.onDelayAlert = onDocumentWritten(
 const razorpayKeyId = defineSecret("RAZORPAY_KEY_ID");   // ✅ correct
 const razorpayKeySecret = defineSecret("RAZORPAY_KEY_SECRET");   // ✅ correct
 
-// Call this from Flutter before opening checkout.
-// data: { clinicId, bookingId }
-//
-// NOTE: `amount` is intentionally NOT accepted from the client anymore.
-// The order amount is derived server-side from the clinic doc's
-// authoritative `bookingFee`, so a manipulated/direct call to this
-// function can't request a discounted order.
-//
-// IMPORTANT: bookingId is generated CLIENT-SIDE and the booking document
-// does NOT exist in Firestore yet at this point — the app only creates
-// the real booking doc AFTER payment is verified (this avoids a booking
-// being created for a payment the user cancels). So this function must
-// not assume the doc exists.
-exports.createRazorpayOrder = onCall(
-  { region: "asia-south1", secrets: [razorpayKeyId, razorpayKeySecret] },
-  async (request) => {
-    if (!request.auth) {
-      throw new HttpsError("unauthenticated", "Sign in required");
-    }
+// Payment attempts are private server-owned records, separate from live bookings.
+const razorpayWebhookSecret = defineSecret("RAZORPAY_WEBHOOK_SECRET");
+const paymentOptions = { region: REGION, secrets: [razorpayKeyId, razorpayKeySecret] };
+const bookingFees = require('./booking_finance');
+function gateway() {
+  return new Razorpay({key_id: razorpayKeyId.value(), key_secret: razorpayKeySecret.value()});
+}
+function indiaDate() {
+  const parts = new Intl.DateTimeFormat("en-CA", {timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit"}).formatToParts(new Date());
+  const value = type => parts.find(p => p.type === type).value;
+  return `${value("year")}-${value("month")}-${value("day")}`;
+}
+function identity(request) {
+  if (!request.auth || !/^\+91\d{10}$/.test(request.auth.token.phone_number || "")) {
+    throw new HttpsError("unauthenticated", "Sign in with your phone number.");
+  }
+  return {uid: request.auth.uid, phone: request.auth.token.phone_number.slice(3)};
+}
+function documentId(value) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(value)) {
+    throw new HttpsError("invalid-argument", "Invalid reference.");
+  }
+  return value;
+}
+function sameSignature(body, signature, secret) {
+  if (typeof signature !== "string" || !/^[a-f0-9]{64}$/.test(signature)) return false;
+  const expected = crypto.createHmac("sha256", secret).update(body).digest();
+  return crypto.timingSafeEqual(expected, Buffer.from(signature, "hex"));
+}
+function attemptRef(clinicId, bookingId) {
+  return db.collection("clinic").doc(documentId(clinicId)).collection("paymentAttempts").doc(documentId(bookingId));
+}
 
-    const { clinicId, bookingId } = request.data;
-    if (!clinicId || !bookingId) {
-      throw new HttpsError(
-        "invalid-argument",
-        "clinicId and bookingId are required"
-      );
+// Safe to repeat: one captured payment creates one token, in the same transaction.
+async function finalizePayment(ref, payment) {
+  return db.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new HttpsError("not-found", "Payment attempt not found.");
+    const a = snap.data();
+    if (!['captured','refunded'].includes(payment.status) || payment.order_id !== a.orderId ||
+        !Number.isSafeInteger(a.amount) || a.amount <= 0 ||
+        !Number.isSafeInteger(payment.amount_refunded || 0) || (payment.amount_refunded || 0)<0 || (payment.amount_refunded || 0)>a.amount ||
+        (payment.status==='refunded' && payment.amount_refunded!==a.amount) ||
+        payment.amount !== a.amount || payment.currency !== "INR") {
+      throw new HttpsError("failed-precondition", "Payment is not captured for this order.");
     }
-
-    const clinicSnap = await db.collection("clinic").doc(clinicId).get();
-    if (!clinicSnap.exists) {
-      throw new HttpsError("not-found", "Clinic not found");
+    const clinicRef = ref.parent.parent;
+    const bookingRef = clinicRef.collection("bookings").doc(a.bookingId);
+    const booking = await tx.get(bookingRef);
+    const refund = await tx.get(db.doc(`clinicBookingRefunds/${bookingFees.ledgerId(clinicRef.id,a.bookingId)}`));
+    const paymentClaimRef=db.doc(`clinicBookingPaymentClaims/${documentId(payment.id)}`);
+    const paymentClaim=await tx.get(paymentClaimRef);
+    if(paymentClaim.exists && paymentClaim.data().bookingPath!==bookingRef.path)throw new HttpsError('failed-precondition','This payment is already linked to another booking.');
+    const claim=()=>tx.set(paymentClaimRef,{bookingPath:bookingRef.path,orderId:a.orderId,amount:a.amount});
+    const refundAmount = Math.max(a.refundedPaise || 0, payment.amount_refunded || 0);
+    const proof = {paymentId:payment.id,paymentCapturedAt:a.paymentCapturedAt || admin.firestore.FieldValue.serverTimestamp(),refundedPaise:refundAmount};
+    // Refund and capture may race. Never resurrect a refunded/cancelled queue place.
+    if (refund.exists || refundAmount > 0 || ['refund_pending','refunded'].includes(a.state)) {
+      claim();
+      const state = refundAmount === a.amount ? 'refunded' : refund.exists ? 'refund_pending' : 'review_required';
+      tx.update(ref,{...proof,state});
+      return {status:state};
     }
-
-    // Authoritative fee — never trust a client-supplied amount for a
-    // payment order.
-    const bookingFee = clinicSnap.data()?.bookingFee;
-    if (!(bookingFee > 0)) {
-      throw new HttpsError(
-        "failed-precondition",
-        "Clinic has no valid bookingFee configured"
-      );
+    if (booking.exists) {
+      if (booking.data().razorpayPaymentId !== payment.id) throw new HttpsError("already-exists", "Booking conflict.");
+      claim();
+      tx.update(ref,proof);
+      if (booking.data().status === 'cancelled') return {status:'cancelled',bookingId:a.bookingId};
+      return {status: "confirmed", token: booking.data().token, name: a.name, bookingId: a.bookingId};
     }
-
-    const razorpay = new Razorpay({
-      key_id: razorpayKeyId.value(),
-      key_secret: razorpayKeySecret.value(),
+    if (a.state === 'confirmed') {
+      claim();
+      tx.update(ref,{...proof,state:'review_required'});
+      return {status:'review_required'};
+    }
+    // A next-day recovery must not put yesterday's patient into today's queue.
+    if (a.date !== indiaDate()) {
+      claim();
+      tx.update(ref, {...proof,state: "review_required"});
+      return {status: "review_required"};
+    }
+    const clinic = await tx.get(clinicRef);
+    if (!clinic.exists) throw new HttpsError("not-found", "Clinic not found.");
+    const c = clinic.data();
+    const todayBookings=await tx.get(clinicRef.collection('bookings').where('date','==',a.date).orderBy('token','desc').limit(1));
+    const lastUsed=todayBookings.docs.reduce((max,doc)=>Number.isSafeInteger(doc.data().token)?Math.max(max,doc.data().token):max,0);
+    const next = c.lastTokenDate === a.date ? (c.nextToken || 1) : 1;
+    const token = Math.max(next,lastUsed+1);
+    if(!Number.isSafeInteger(token)||token<1)throw new HttpsError('failed-precondition','Clinic queue needs a status check. Your payment is recorded; do not pay again.');
+    claim();
+    tx.create(bookingRef, {
+      ownerUid: a.uid, name: a.name, phone: a.phone, date: a.date, token,
+      status: "waiting", paymentStatus: "paid", paymentMethod: "online",
+      razorpayOrderId: a.orderId, razorpayPaymentId: payment.id,
+      bookingFee: a.amount / 100, consultationFee: a.consultationFee,
+      bookingFeePaise:a.amount, paymentPurpose:'clinic_booking_fee', feeVersion:a.feeVersion||0,
+      clinicName:a.clinicName||c.name||'',doctorName:a.doctorName||c.doctor||'',
+      fcmToken: a.fcmToken || null, createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      paidAt: admin.firestore.FieldValue.serverTimestamp()
     });
-
-    const order = await razorpay.orders.create({
-      amount: Math.round(bookingFee * 100), // paise
-      currency: "INR",
-      receipt: bookingId,
-    });
-
-    // .set(..., { merge: true }) instead of .update() — the booking doc
-    // may not exist yet (it's created by the client only after payment
-    // is verified). merge:true creates it if missing, or merges these
-    // fields in if it already exists, without erroring either way.
-    await db
-      .collection("clinic")
-      .doc(clinicId)
-      .collection("bookings")
-      .doc(bookingId)
-      .set(
-        {
-          razorpayOrderId: order.id,
-          paymentStatus: "pending",
-          // Stamped from the verified auth token, never from client
-          // input. This is what the security rule's
-          // isPaidUnclaimedStub() checks, so only the phone that
-          // actually reserved (and will pay for) this stub can later
-          // claim it in _createVerifiedBooking's finalize update.
-          reservedPhone: request.auth.token.phone_number,
-        },
-        { merge: true }
-      );
-
-    return {
-      orderId: order.id,
-      amount: order.amount,
-      currency: order.currency,
-      keyId: razorpayKeyId.value(),
-    };
+    tx.update(clinicRef, {nextToken: token + 1, lastTokenDate: a.date});
+    tx.update(ref, {...proof,state: "confirmed", token});
+    return {status: "confirmed", token, name: a.name, bookingId: a.bookingId};
+  });
+}
+async function recoverAttempt(ref) {
+  const snap = await ref.get();
+  if (!snap.exists) throw new HttpsError("not-found", "Payment attempt not found.");
+  const a = snap.data();
+  if (['refund_pending','refunded'].includes(a.state)) return {status:a.state};
+  if (a.state === "confirmed") {
+    const booking = (await ref.parent.parent.collection('bookings').doc(a.bookingId).get()).data();
+    if (!booking) return {status:'review_required'};
+    if (booking.paymentStatus === 'refunded') return {status:'refunded'};
+    if (booking.status === 'cancelled') return {status:'cancelled',bookingId:a.bookingId};
+    return {status: "confirmed", token: booking.token, name: a.name, bookingId: a.bookingId};
+  }
+  if (!a.orderId) return {status: "pending"};
+  const payments = await gateway().orders.fetchPayments(a.orderId);
+  const captured = payments.items.find(p => ['captured','refunded'].includes(p.status));
+  return captured ? finalizePayment(ref, captured) : {status: "pending"};
+}
+exports.createRazorpayOrder = onCall(paymentOptions, async request => {
+  const user = identity(request);
+  const {clinicId, bookingId, patientName, fcmToken} = request.data || {};
+  const ref = attemptRef(clinicId, bookingId);
+  const name = typeof patientName === "string" ? patientName.trim() : "";
+  if (name.length < 2 || name.length > 100) throw new HttpsError("invalid-argument", "Enter the patient name.");
+  const date = indiaDate();
+  const key = crypto.createHash("sha256").update(JSON.stringify([user.uid, name.toLowerCase(), date])).digest("hex");
+  const guardRef = ref.parent.parent.collection("bookingReservations").doc(key);
+  const existingOrder = await db.runTransaction(async tx => {
+    const [attempt, guard, clinic] = await Promise.all([tx.get(ref), tx.get(guardRef), tx.get(ref.parent.parent)]);
+    if (attempt.exists) {
+      const a = attempt.data();
+      if (a.uid !== user.uid) throw new HttpsError("permission-denied", "Not your payment.");
+      if (a.name.toLowerCase() !== name.toLowerCase()) throw new HttpsError('failed-precondition','This payment reference belongs to a different patient.');
+      if (a.orderId) return a;
+      throw new HttpsError("failed-precondition", "Order is being prepared. Check booking status before trying again.");
+    }
+    if (guard.exists) {
+      const reserved = await tx.get(ref.parent.doc(guard.data().bookingId));
+      const previous=reserved.data();
+      const fullyRefunded=previous?.uid===user.uid && previous.state==='refunded' && previous.refundedPaise===previous.amount;
+      if (!fullyRefunded) {
+        if (previous?.uid === user.uid && previous.orderId) return previous;
+        throw new HttpsError("failed-precondition", "Your previous payment attempt needs a status check. Contact the clinic before paying again.");
+      }
+    }
+    if (!clinic.exists) throw new HttpsError("not-found", "Clinic not found.");
+    const c = clinic.data();
+    const amount=bookingFees.paise(bookingFees.fee(c));
+    if (amount === null || amount < 100) throw new HttpsError("failed-precondition", "The clinic booking fee needs to be configured. Please contact support.");
+    // Also reject existing bookings made by the previous app or by staff.
+    const previous = await tx.get(ref.parent.parent.collection("bookings").where("date", "==", date).where("phone", "==", user.phone));
+    if (previous.docs.some(d => d.data().status === "waiting" && (d.data().name || "").trim().toLowerCase() === name.toLowerCase())) {
+      throw new HttpsError("already-exists", "This patient already has a booking today.");
+    }
+    tx.create(ref, {...user, bookingId, name, date, amount,
+      clinicName:c.name||clinicId,doctorName:c.doctor||'',feeVersion:c.bookingFeeVersion||0,paymentPurpose:'clinic_booking_fee',
+      consultationFee: c.consultationFee || 0, fcmToken: typeof fcmToken === "string" ? fcmToken : null,
+      state: "preparing", createdAt: admin.firestore.FieldValue.serverTimestamp()});
+    tx.set(guardRef, {bookingId, uid: user.uid, date});
+    return null;
+  });
+  if (existingOrder) return {orderId: existingOrder.orderId, bookingId: existingOrder.bookingId, status: existingOrder.state, amount: existingOrder.amount, currency: "INR", keyId: razorpayKeyId.value()};
+  const a = (await ref.get()).data();
+  // Reserve first. An ambiguous gateway error must never silently create another order.
+  const order = await gateway().orders.create({amount: a.amount, currency: "INR", receipt: bookingFees.ledgerId(clinicId,bookingId).slice(0,40),
+    notes: {clinicId, bookingId, purpose:'clinic_booking_fee'}});
+  await db.runTransaction(async tx => {
+    const current = await tx.get(ref);
+    tx.update(ref, {orderId: order.id, ...(current.data().state === "preparing" ? {state: "pending"} : {})});
+  });
+  return {bookingId, orderId: order.id, amount: order.amount, currency: "INR", keyId: razorpayKeyId.value()};
+});
+exports.verifyRazorpayPayment = onCall(paymentOptions, async request => {
+  const user = identity(request);
+  const {clinicId, bookingId, orderId, paymentId, signature} = request.data;
+  const ref = attemptRef(clinicId, bookingId);
+  const snap = await ref.get();
+  if (!snap.exists || snap.data().uid !== user.uid) throw new HttpsError("permission-denied", "Not your payment.");
+  if (snap.data().orderId !== orderId || !sameSignature(`${orderId}|${paymentId}`, signature, razorpayKeySecret.value())) {
+    throw new HttpsError("permission-denied", "Invalid payment signature.");
+  }
+  const payment = await gateway().payments.fetch(paymentId);
+  const result = payment.status === "captured" ? await finalizePayment(ref, payment) : {status: "pending"};
+  return {...result, verified: result.status === "confirmed"};
+});
+exports.getBookingPaymentStatus = onCall(paymentOptions, async request => {
+  const user = identity(request);
+  const ref = attemptRef(request.data.clinicId, request.data.bookingId);
+  const snap = await ref.get();
+  if (!snap.exists || snap.data().uid !== user.uid) throw new HttpsError("permission-denied", "Not your payment.");
+  return recoverAttempt(ref);
+});
+exports.razorpayBookingWebhook = onRequest(
+  {region: REGION, secrets: [razorpayKeyId, razorpayKeySecret, razorpayWebhookSecret]}, async (req, res) => {
+    if (req.method !== "POST") return res.sendStatus(405);
+    if (!sameSignature(req.rawBody, req.get("x-razorpay-signature"), razorpayWebhookSecret.value())) return res.sendStatus(401);
+    const refundEvent=req.body.event==='refund.processed';
+    if (req.body.event !== "payment.captured" && !refundEvent) return res.sendStatus(200);
+    try {
+      const entity = refundEvent ? await gateway().payments.fetch(req.body.payload.refund.entity.payment_id) : req.body.payload.payment.entity;
+      const order = await gateway().orders.fetch(entity.order_id);
+      if (order.notes?.consultationId) {
+        if(!refundEvent)await consultationService.webhook(order, await gateway().payments.fetch(entity.id));
+        return res.sendStatus(200);
+      }
+      if (!order.notes?.clinicId || !order.notes?.bookingId) return res.sendStatus(200); // other/legacy orders
+      const ref = attemptRef(order.notes.clinicId, order.notes.bookingId);
+      if(refundEvent){await bookingFinance.reconcile(order.notes.clinicId,order.notes.bookingId,'system:refund_webhook');return res.sendStatus(200);}
+      const snap = await ref.get();
+      if (!snap.exists) return res.sendStatus(500);
+      // Recover the order write if the process stopped after gateway order creation.
+      if (!snap.data().orderId) await db.runTransaction(async tx => {
+        const current = await tx.get(ref);
+        if (!current.data().orderId) tx.update(ref, {orderId: order.id});
+      });
+      await finalizePayment(ref, await gateway().payments.fetch(entity.id));
+      return res.sendStatus(200);
+    } catch (error) {
+      console.error("Booking webhook failed", error);
+      return res.sendStatus(500); // Ask Razorpay to redeliver.
+    }
   }
 );
 
-// Call this after Razorpay checkout returns a success response.
-// data: { orderId, paymentId, signature, clinicId, bookingId }
-//
-// Same caveat as above: this can run before the real booking doc exists,
-// so use set+merge rather than update.
-exports.verifyRazorpayPayment = onCall(
-  { region: "asia-south1", secrets: [razorpayKeySecret] },
-  async (request) => {
-    if (!request.auth) {
-      throw new HttpsError("unauthenticated", "Sign in required");
-    }
-
-    const { orderId, paymentId, signature, clinicId, bookingId } = request.data;
-
-    if (!orderId || !paymentId || !signature || !clinicId || !bookingId) {
-      throw new HttpsError(
-        "invalid-argument",
-        "orderId, paymentId, signature, clinicId and bookingId are required"
-      );
-    }
-
-    const bookingRef = db
-      .collection("clinic")
-      .doc(clinicId)
-      .collection("bookings")
-      .doc(bookingId);
-
-    const snap = await bookingRef.get();
-    if (!snap.exists) {
-      throw new HttpsError("not-found", "Booking not found");
-    }
-
-    const data = snap.data();
-
-    if (data.reservedPhone !== request.auth.token.phone_number) {
-      throw new HttpsError("permission-denied", "Not your booking");
-    }
-
-    // Binds this specific signature to the order actually created for
-    // THIS booking. Without this check, a valid signature for a cheap
-    // or unrelated order could be replayed against any bookingId to
-    // mark it "paid" without ever paying its real price.
-    if (data.razorpayOrderId !== orderId) {
-      throw new HttpsError("failed-precondition", "Order mismatch");
-    }
-
-    const body = orderId + "|" + paymentId;
-    const expectedSignature = crypto
-      .createHmac("sha256", razorpayKeySecret.value())
-      .update(body)
-      .digest("hex");
-
-    const isValid = expectedSignature === signature;
-
-    if (isValid) {
-      await bookingRef.set(
-        {
-          paymentStatus: "paid",
-          razorpayPaymentId: paymentId,
-          paidAt: admin.firestore.FieldValue.serverTimestamp(),
-        },
-        { merge: true }
-      );
-    } else {
-      await bookingRef.set({ paymentStatus: "failed" }, { merge: true });
-    }
-
-    return { verified: isValid };
-  }
-);
+const bookingFinance = bookingFees({exports,db,admin,onCall,onDocumentWritten,HttpsError,paymentOptions,gateway,recoverAttempt});
+const consultationService = require('./consultations')({exports, db, admin, onCall, HttpsError,
+  paymentOptions, gateway, sameSignature, razorpayKeySecret, razorpayKeyId, onDocumentWritten});
 
 // ---- Appointment notification helpers ----
 
@@ -311,7 +386,7 @@ async function cancelTask(taskName) {
   }
 }
 
-async function scheduleTask({ clinicId, bookingId, reminderType, sendAtMillis }) {
+async function scheduleTask({ clinicId, bookingId, reminderType, reminderKey, queueToken, sendAtMillis }) {
   const queuePath = tasksClient.queuePath(PROJECT_ID, REGION, QUEUE);
   const [response] = await tasksClient.createTask({
     parent: queuePath,
@@ -321,14 +396,19 @@ async function scheduleTask({ clinicId, bookingId, reminderType, sendAtMillis })
         url: REMINDER_FN_URL,
         headers: { "Content-Type": "application/json" },
         body: Buffer.from(
-          JSON.stringify({ clinicId, bookingId, reminderType })
+          JSON.stringify({ clinicId, bookingId, reminderType, reminderKey, queueToken })
         ).toString("base64"),
       },
-      scheduleTime: { seconds: Math.floor(sendAtMillis / 1000) },
+      scheduleTime: { seconds: Math.ceil(sendAtMillis / 1000) },
     },
   });
   return response.name;
 }
+
+const travelReminders = require('./travel_reminders')({
+  exports, db, onCall, HttpsError, onDocumentWritten, identity, documentId,
+  indiaDate, scheduleTask, cancelTask, messaging, crypto, region: REGION,
+});
 
 // Recomputes queue position and (re)schedules this booking's two reminders.
 async function rescheduleRemindersForBooking(clinicId, bookingId, data, patientsAhead) {
@@ -346,7 +426,7 @@ async function rescheduleRemindersForBooking(clinicId, bookingId, data, patients
 
   if (at1hr > Date.now() && !data.reminder1hrSent) {
     updates.reminder1hrTaskName = await scheduleTask({
-      clinicId, bookingId, reminderType: "1hr", sendAtMillis: at1hr,
+      clinicId, bookingId, reminderType: "1hr", queueToken: data.token, sendAtMillis: at1hr,
     });
   } else {
     updates.reminder1hrTaskName = admin.firestore.FieldValue.delete();
@@ -354,7 +434,7 @@ async function rescheduleRemindersForBooking(clinicId, bookingId, data, patients
 
   if (at5min > Date.now() && !data.reminder5minSent) {
     updates.reminder5minTaskName = await scheduleTask({
-      clinicId, bookingId, reminderType: "5min", sendAtMillis: at5min,
+      clinicId, bookingId, reminderType: "5min", queueToken: data.token, sendAtMillis: at5min,
     });
   } else {
     updates.reminder5minTaskName = admin.firestore.FieldValue.delete();
@@ -379,6 +459,7 @@ async function rescheduleAllWaitingForDate(clinicId, date) {
   for (let i = 0; i < waitingSnap.docs.length; i++) {
     const doc = waitingSnap.docs[i];
     await rescheduleRemindersForBooking(clinicId, doc.id, doc.data(), i);
+    if (doc.data().travelReminderEnabled) await travelReminders.schedule(clinicId, doc.id, i);
   }
 }
 
@@ -390,29 +471,40 @@ exports.onBookingWritten = onDocumentWritten(
     const bookingId = event.params.bookingId;
     const before = event.data.before.exists ? event.data.before.data() : null;
     const after = event.data.after.exists ? event.data.after.data() : null;
-    if (!after) return null;
+    if (!after || (before && before.status === after.status &&
+        before.paymentStatus === after.paymentStatus && before.prescriptionUrl === after.prescriptionUrl &&
+        before.checkInStatus === after.checkInStatus && before.rejoinStatus === after.rejoinStatus)) return null;
 
     const bookingRef = event.data.after.ref;
     const clinicDoc = await db.collection("clinic").doc(clinicId).get();
     const doctorName = clinicDoc.data()?.doctor ?? "your doctor";
     const isNew = !before;
 
-    // 1. Booking confirmed.
-    //
-    // The app no longer has a "cash" payment method or a pending->paid
-    // transition on an existing doc — every booking is now created for
-    // the FIRST time already fully paid (paymentStatus: 'paid' from the
-    // moment the doc is written, via booking_screen.dart's
-    // _createVerifiedBooking, which only runs after payment succeeds).
-    // So the old checks below can never fire under the current flow:
-    //   - justConfirmedCash: paymentMethod is always "online" now
-    //   - justPaid: requires `before` to exist, but a first-ever write
-    //     always has before === null
-    // justConfirmedOnlinePaid covers that new-document-already-paid case.
-    // The old checks are kept (rather than removed outright) in case an
-    // older, in-flight partial document from createRazorpayOrder's
-    // set-merge (paymentStatus: 'pending') later transitions to 'paid'
-    // via a genuine update — covered by justPaid.
+    // Staff decisions remain visible in the inbox even if push delivery fails.
+    if (before && after.fcmToken) {
+      let attendanceNotice;
+      if (before.rejoinStatus !== 'approved' && after.rejoinStatus === 'approved' && after.status === 'waiting') {
+        attendanceNotice = {title: 'Your return request was approved', body: `Your new token is #${after.token}. Open DocQue to check your place in the queue.`};
+      } else if (before.rejoinStatus !== 'declined' && after.rejoinStatus === 'declined') {
+        attendanceNotice = {title: 'Return request declined', body: 'Please contact clinic reception to arrange your next visit.'};
+      } else if (before.checkInStatus !== 'confirmed' && after.checkInStatus === 'confirmed' && after.status === 'waiting') {
+        attendanceNotice = {title: 'You’re checked in', body: 'Reception confirmed your arrival. Please wait for your turn.'};
+      }
+      if (attendanceNotice) {
+        const latest = (await bookingRef.get()).data();
+        if (latest?.status === after.status && latest?.token === after.token &&
+            latest?.rejoinStatus === after.rejoinStatus && latest?.checkInStatus === after.checkInStatus) {
+          try {
+            await messaging.send({token: after.fcmToken, notification: attendanceNotice,
+              data: {type: 'appointment_attendance', clinicId, bookingId},
+              android: {priority: 'high', notification: {channelId: 'appointment_updates'}},
+              apns: {payload: {aps: {sound: 'default'}}}});
+          } catch (error) { console.error('Attendance push failed; inbox retains update', error.code || error.message); }
+        }
+      }
+    }
+
+    // New online bookings are written fully confirmed by finalizePayment.
     const justConfirmedCash = isNew && after.paymentMethod === "cash";
     const justPaid = before && before.paymentStatus !== "paid" && after.paymentStatus === "paid";
     const justConfirmedOnlinePaid = isNew && after.paymentStatus === "paid";
@@ -431,7 +523,7 @@ exports.onBookingWritten = onDocumentWritten(
       await bookingRef.update({ confirmationSent: true });
     }
 
-    if (isNew && after.status === "waiting") {
+    if ((isNew || before.status !== "waiting") && after.status === "waiting") {
       // new booking joining the back of the queue doesn't shift anyone else
       const waitingSnap = await db
         .collection("clinic").doc(clinicId).collection("bookings")
@@ -443,13 +535,14 @@ exports.onBookingWritten = onDocumentWritten(
 
     // 2. Cancelled
     if (before && before.status !== "cancelled" && after.status === "cancelled") {
+      if (after.travelReminderEnabled) await travelReminders.clear(clinicId, bookingId);
       await cancelTask(after.reminder1hrTaskName);
       await cancelTask(after.reminder5minTaskName);
 
       if (after.fcmToken) {
         let body = `Your appointment with Dr. ${doctorName} on ${after.date} has been cancelled.`;
         if (after.paymentMethod === "online" && after.paymentStatus === "paid") {
-          body += " Your booking fee will be refunded within 5-7 business days.";
+          body += " Open payment details to contact the clinic about refund eligibility and status.";
         }
         await messaging.send({
           token: after.fcmToken,
@@ -464,7 +557,19 @@ exports.onBookingWritten = onDocumentWritten(
 
     // 3. Queue shifted (done/noshow) — recompute everyone else's reminders
     if (before && before.status === "waiting" && (after.status === "done" || after.status === "noshow")) {
+      if (after.travelReminderEnabled) await travelReminders.clear(clinicId, bookingId);
+      await cancelTask(after.reminder1hrTaskName);
+      await cancelTask(after.reminder5minTaskName);
       await rescheduleAllWaitingForDate(clinicId, after.date);
+      if (after.status === "noshow" && after.fcmToken) {
+        await messaging.send({
+          token: after.fcmToken,
+          notification: {title: "Clinic marked your token as missed", body: "Contact the clinic if you are still coming. Open DocQue for your appointment status."},
+          data: {type: "booking_noshow", clinicId, bookingId},
+          android: {priority: "high", notification: {channelId: "appointment_updates"}},
+          apns: {payload: {aps: {sound: "default"}}},
+        });
+      }
     }
 
     // 4. Prescription available
@@ -488,13 +593,26 @@ exports.onBookingWritten = onDocumentWritten(
 
 // Invoked by Cloud Tasks at the scheduled time.
 exports.sendScheduledReminder = onRequest({ region: REGION }, async (req, res) => {
-  const { clinicId, bookingId, reminderType } = req.body;
+  if (req.method !== "POST") return res.status(405).send("POST required");
+  const { clinicId, bookingId, reminderType, reminderKey, queueToken } = req.body || {};
+  if (![clinicId, bookingId].every(id => typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id)) ||
+      !["1hr", "5min", "leave"].includes(reminderType)) return res.status(400).send("invalid reminder");
+  if (reminderType === "leave") {
+    await travelReminders.deliver(clinicId, bookingId, reminderKey);
+    return res.status(200).send("checked");
+  }
   const bookingRef = db.collection("clinic").doc(clinicId).collection("bookings").doc(bookingId);
   const doc = await bookingRef.get();
   if (!doc.exists) return res.status(200).send("gone");
 
   const data = doc.data();
   if (data.status !== "waiting") return res.status(200).send("no longer waiting");
+  if (data.date !== indiaDate()) return res.status(200).send("appointment date changed");
+  // Tasks created before a missed-token recovery must never notify the new turn.
+  if ((queueToken != null && queueToken !== data.token) ||
+      (queueToken == null && (data.rejoinCount || 0) > 0)) {
+    return res.status(200).send("token changed");
+  }
 
   const flagField = reminderType === "1hr" ? "reminder1hrSent" : "reminder5minSent";
   if (data[flagField]) return res.status(200).send("already sent");
@@ -505,8 +623,8 @@ exports.sendScheduledReminder = onRequest({ region: REGION }, async (req, res) =
 
   const title = reminderType === "1hr" ? "⏰ Appointment Reminder" : "🔔 Appointment Starting Soon";
   const body = reminderType === "1hr"
-    ? `Your appointment with Dr. ${doctorName} is in 1 hour.`
-    : `Your appointment with Dr. ${doctorName} starts in 5 minutes. Please get ready.`;
+    ? `Your estimated turn with Dr. ${doctorName} is in about 1 hour. Open DocQue for the latest queue.`
+    : `Your estimated turn with Dr. ${doctorName} is in about 5 minutes. Check the queue and be ready.`;
 
   await messaging.send({
     token: data.fcmToken,
@@ -519,3 +637,25 @@ exports.sendScheduledReminder = onRequest({ region: REGION }, async (req, res) =
   await bookingRef.update({ [flagField]: true });
   res.status(200).send("sent");
 });
+require('./patient_services')({exports, db, admin, onCall, HttpsError, onDocumentWritten, crypto});
+
+require('./attendance')({exports, db, admin, onCall, HttpsError, indiaDate});
+require('./notification_inbox')({exports, db, admin, onCall, HttpsError, onDocumentWritten, crypto});
+
+// Marketplace finance is callable-only; no client balance writes.
+const marketplaceService=require('./marketplace')({exports,db,admin,onCall,HttpsError,onDocumentWritten,paymentOptions,gateway});
+require('./doctor_availability')({exports,db,admin,onCall,HttpsError});
+const {onSchedule}=require('firebase-functions/v2/scheduler');
+exports.expireConsultationWindows=onSchedule({schedule:'every 30 minutes',region:REGION},async()=>{
+  const now=admin.firestore.Timestamp.now();
+  const docs=await db.collection('consultations').where('status','==','active').where('expiresAt','<=',now).limit(200).get();
+  for(const doc of docs.docs)await db.runTransaction(async tx=>{
+    const current=(await tx.get(doc.ref)).data();
+    if(current?.status!=='active'||current.expiresAt?.toMillis()>Date.now())return;
+    tx.update(doc.ref,{status:current.firstDoctorReplyAt||current.isFreeTest?'completed':'refund_requested',
+      completedAt:current.expiresAt,updatedAt:admin.firestore.FieldValue.serverTimestamp()});
+  });
+});
+
+exports.reconcileDoctorSettlements=onSchedule({schedule:'every 60 minutes',region:REGION,
+  secrets:[razorpayKeyId,razorpayKeySecret]},()=>marketplaceService.reconcilePendingPayouts());

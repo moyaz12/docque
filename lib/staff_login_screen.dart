@@ -1,12 +1,15 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'app_motion.dart';
+import 'app_theme.dart';
+import 'app_layout.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'firebase_options.dart';
 import 'dashboard_screen.dart';
 
-const _kPrimary = Color(0xFF008B8B);
+const _kPrimary = AppColors.brandInk;
 
 class StaffLoginScreen extends StatefulWidget {
   const StaffLoginScreen({super.key});
@@ -156,7 +159,7 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final scaffoldBg =
-        isDark ? theme.scaffoldBackgroundColor : const Color(0xFFF4F6FA);
+        isDark ? theme.scaffoldBackgroundColor : AppColors.canvas;
     final cardColor = theme.cardColor;
     final textColor = theme.colorScheme.onSurface;
     final subTextColor = isDark ? Colors.grey.shade500 : Colors.grey.shade400;
@@ -171,14 +174,14 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
+              AppBrandHeader(child: Container(
                 width: double.infinity,
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
                 decoration: const BoxDecoration(
-                  color: _kPrimary,
+                  color: AppColors.brand,
                   borderRadius: BorderRadius.only(
-                    bottomLeft: Radius.circular(28),
-                    bottomRight: Radius.circular(28),
+                    bottomLeft: Radius.circular(24),
+                    bottomRight: Radius.circular(24),
                   ),
                 ),
                 child: Column(
@@ -190,10 +193,10 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
                         padding: const EdgeInsets.all(8),
                         decoration: BoxDecoration(
                           color: Colors.white.withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(10),
+                          borderRadius: BorderRadius.circular(16),
                         ),
                         child: const Icon(Icons.arrow_back,
-                            color: Colors.white, size: 22),
+                            color: AppColors.ink, size: 22),
                       ),
                     ),
                     const SizedBox(height: 20),
@@ -205,13 +208,13 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
                         borderRadius: BorderRadius.circular(16),
                       ),
                       child:
-                          const Icon(Icons.lock, color: _kPrimary, size: 28),
+                          Icon(Icons.lock, color: AppColors.brandInk, size: 28),
                     ),
                     const SizedBox(height: 16),
                     const Text(
                       'Staff Login',
                       style: TextStyle(
-                        color: Colors.white,
+                        color: AppColors.ink,
                         fontSize: 24,
                         fontWeight: FontWeight.bold,
                       ),
@@ -219,11 +222,11 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
                     const SizedBox(height: 4),
                     const Text(
                       'DocQue — Clinic Dashboard',
-                      style: TextStyle(color: Colors.white70, fontSize: 13.5),
+                      style: TextStyle(color: AppColors.muted, fontSize: 13.5),
                     ),
                   ],
                 ),
-              ),
+              )),
               Padding(
                 padding: const EdgeInsets.all(20),
                 child: Column(
@@ -241,7 +244,7 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
                     Container(
                       decoration: BoxDecoration(
                         color: cardColor,
-                        borderRadius: BorderRadius.circular(14),
+                        borderRadius: BorderRadius.circular(16),
                         boxShadow: [
                           BoxShadow(
                             color: shadowColor,
@@ -260,11 +263,11 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
                           filled: true,
                           fillColor: cardColor,
                           border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(16),
                             borderSide: BorderSide.none,
                           ),
-                          prefixIcon: const Icon(Icons.email_outlined,
-                              color: _kPrimary),
+                          prefixIcon: Icon(Icons.email_outlined,
+                              color: Theme.of(context).colorScheme.primary),
                         ),
                       ),
                     ),
@@ -281,7 +284,7 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
                     Container(
                       decoration: BoxDecoration(
                         color: cardColor,
-                        borderRadius: BorderRadius.circular(14),
+                        borderRadius: BorderRadius.circular(16),
                         boxShadow: [
                           BoxShadow(
                             color: shadowColor,
@@ -300,12 +303,12 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
                           filled: true,
                           fillColor: cardColor,
                           border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(16),
                             borderSide: BorderSide.none,
                           ),
                           prefixIcon:
-                              const Icon(Icons.lock_outline, color: _kPrimary),
-                          suffixIcon: IconButton(
+                              Icon(Icons.lock_outline, color: Theme.of(context).colorScheme.primary),
+                          suffixIcon: MotionPress(child: IconButton(
                             icon: Icon(
                               _obscurePassword
                                   ? Icons.visibility_off
@@ -315,7 +318,7 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
                             onPressed: () => setState(
                               () => _obscurePassword = !_obscurePassword,
                             ),
-                          ),
+                          )),
                         ),
                       ),
                     ),
@@ -323,14 +326,14 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
                     SizedBox(
                       width: double.infinity,
                       height: 56,
-                      child: ElevatedButton(
+                      child: MotionPress(child: ElevatedButton(
                         onPressed: _isLoading ? null : _login,
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: _kPrimary,
-                          foregroundColor: Colors.white,
+                          backgroundColor: AppColors.brand,
+                          foregroundColor: AppColors.ink,
                           elevation: 0,
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(16),
                           ),
                         ),
                         child: _isLoading
@@ -338,7 +341,7 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
                                 width: 24,
                                 height: 24,
                                 child: CircularProgressIndicator(
-                                  color: Colors.white,
+                                  color: AppColors.ink,
                                   strokeWidth: 2.5,
                                 ),
                               )
@@ -349,7 +352,7 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
                                   fontWeight: FontWeight.bold,
                                 ),
                               ),
-                      ),
+                      )),
                     ),
                   ],
                 ),

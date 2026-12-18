@@ -1,14 +1,16 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'app_motion.dart';
+import 'app_theme.dart';
+import 'app_layout.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:intl/intl.dart';
 import 'confirmation_screen.dart';
 import 'booking_summary_sheet.dart';
 import 'payment_screen.dart';
 
-const _kPrimary = Color(0xFF008B8B);
+const _kPrimary = AppColors.brandInk;
 
 class BookingScreen extends StatefulWidget {
   final String phone;
@@ -27,7 +29,7 @@ class BookingScreen extends StatefulWidget {
     this.doctorName = '',
     this.specialty = '',
     this.consultationFee = 0,
-    this.bookingFee = 0,
+    this.bookingFee = 19,
   });
 
   @override
@@ -39,7 +41,7 @@ class _BookingScreenState extends State<BookingScreen> {
   bool _isLoading = false;
 
   // Single source of truth for "today's" date string
-  String get _today => DateFormat('yyyy-MM-dd').format(DateTime.now());
+  String get _today => DateFormat('yyyy-MM-dd').format(DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30)));
 
   @override
   void initState() {
@@ -98,27 +100,32 @@ class _BookingScreenState extends State<BookingScreen> {
   }
 
   // Opens the Booking Summary sheet after validating the name.
-  void _confirmBooking() {
+  Future<void> _confirmBooking() async {
     if (_isLoading) return;
-
     final name = _nameController.text.trim();
-    if (name.isEmpty || name.length < 2 || name.replaceAll(' ', '').isEmpty) {
-      _showError('Please enter a valid name');
+    if (name.length < 2 || name.length > 100) {
+      _showError('Please enter a patient name between 2 and 100 characters.');
       return;
     }
-
     setState(() => _isLoading = true);
-
-    _checkExistingBooking(name).then((alreadyBooked) {
-      if (!mounted) return;
-      setState(() => _isLoading = false);
-
-      if (alreadyBooked) {
+    try {
+      if (await _checkExistingBooking(name)) {
         _showError('$name already has a booking today!');
         return;
       }
-
-      showModalBottomSheet(
+      final clinic = await FirebaseFirestore.instance.collection('clinic')
+          .doc(widget.clinicId).get(const GetOptions(source: Source.server));
+      final data = clinic.data();
+      if (data == null) throw StateError('Clinic unavailable');
+      final fee = data['bookingFee'] ?? 19;
+      final consultation = data['consultationFee'] ?? 0;
+      if (fee is! num || !fee.isFinite || fee < 1 || fee != fee.roundToDouble() ||
+          consultation is! num || !consultation.isFinite || consultation < 0) {
+        _showError('The clinic fee needs a check. Please contact support.');
+        return;
+      }
+      if (!mounted) return;
+      await showModalBottomSheet<void>(
         context: context,
         isScrollControlled: true,
         backgroundColor: Colors.transparent,
@@ -127,17 +134,17 @@ class _BookingScreenState extends State<BookingScreen> {
           doctorName: widget.doctorName,
           specialty: widget.specialty,
           patientName: name,
-          consultationFee: widget.consultationFee,
-          bookingFee: widget.bookingFee,
-          onConfirm: (paymentMethod) => _handleConfirm(name),
+          consultationFee: consultation.toInt(),
+          bookingFee: fee.toInt(),
+          onConfirm: (_) => _handleConfirm(name, fee.toInt()),
         ),
       );
-    }).catchError((e) {
-      if (!mounted) return;
-      setState(() => _isLoading = false);
-      _logError('checkExistingBooking failed', e);
-      _showError('Unable to check existing bookings. Please try again.');
-    });
+    } catch (e) {
+      _logError('Booking summary failed', e);
+      _showError('Could not load the latest booking details. Please reconnect and try again.');
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
   }
 
   Future<bool> _checkExistingBooking(String name) async {
@@ -158,7 +165,7 @@ class _BookingScreenState extends State<BookingScreen> {
         normalizedName);
   }
 
-  Future<void> _handleConfirm(String name) async {
+  Future<void> _handleConfirm(String name, int bookingFee) async {
     try {
       final clinicRef =
           FirebaseFirestore.instance.collection('clinic').doc(widget.clinicId);
@@ -176,10 +183,10 @@ class _BookingScreenState extends State<BookingScreen> {
             clinicId: widget.clinicId,
             bookingId: bookingId,
             patientName: name,
-            amount: widget.bookingFee,
+            amount: bookingFee,
             phone: widget.phone,
-            onPaymentVerified: () => _createVerifiedBooking(
-              bookingId: bookingId,
+            onPaymentVerified: (verifiedBookingId) => _createVerifiedBooking(
+              bookingId: verifiedBookingId,
               name: name,
             ),
           ),
@@ -191,125 +198,26 @@ class _BookingScreenState extends State<BookingScreen> {
     }
   }
 
-  // Only called after Razorpay payment is verified
+  // Read the booking already finalized by the payment backend.
   Future<void> _createVerifiedBooking({
     required String bookingId,
     required String name,
   }) async {
-    if (!mounted) return;
-
-    try {
-      final today = _today;
-      final clinicRef =
-          FirebaseFirestore.instance.collection('clinic').doc(widget.clinicId);
-      final bookingsRef = clinicRef.collection('bookings');
-      final bookingRef = bookingsRef.doc(bookingId);
-
-      // Guard against double-booking
-      final existingBooking = await bookingsRef
-          .where('date', isEqualTo: today)
-          .where('phone', isEqualTo: widget.phone)
-          .where('status', isEqualTo: 'waiting')
-          .get();
-
-      final normalizedName = name.trim().toLowerCase();
-      final duplicateForThisPerson = existingBooking.docs.any((doc) =>
-          (doc.data()['name'] as String? ?? '').trim().toLowerCase() ==
-          normalizedName);
-
-      if (duplicateForThisPerson) {
-        throw Exception(
-            '$name already has a booking today! If you were charged, please contact the clinic.');
-      }
-
-      // FCM token is optional
-      String? fcmToken;
-      try {
-        fcmToken = await FirebaseMessaging.instance.getToken();
-      } catch (e) {
-        _logError('getToken failed (non-fatal)', e);
-      }
-
-      int tokenNumber = 0;
-
-      await FirebaseFirestore.instance.runTransaction((transaction) async {
-        final clinicDoc = await transaction.get(clinicRef);
-
-        final lastDate = clinicDoc.data()?['lastTokenDate'] ?? '';
-        int nextToken = 1;
-
-        if (lastDate == today) {
-          nextToken = (clinicDoc.data()?['nextToken'] ?? 1) as int;
-        }
-
-        tokenNumber = nextToken;
-
-        // merge: true keeps any razorpayOrderId / paymentId already written
-        transaction.set(
-          bookingRef,
-          {
-            'name': name,
-            'phone': widget.phone,
-            'token': tokenNumber,
-            'date': today,
-            'status': 'waiting',
-            'createdAt': FieldValue.serverTimestamp(),
-            'fcmToken': fcmToken,
-            'paymentMethod': 'online',
-            'paymentStatus': 'paid',
-            'consultationFee': widget.consultationFee,
-            'bookingFee': widget.bookingFee,
-          },
-          SetOptions(merge: true),
-        );
-
-        transaction.update(clinicRef, {
-          'nextToken': nextToken + 1,
-          'lastTokenDate': today,
-        });
-      });
-
-      // Persist locally
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setInt('myToken', tokenNumber);
-      await prefs.setString('myName', name);
-      await prefs.setString('myDate', today);
-      await prefs.setString('myClinicId', widget.clinicId);
-      await prefs.setString('myBookingId', bookingId);
-
-      if (!mounted) return;
-
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          builder: (_) => ConfirmationScreen(
-            name: name,
-            token: tokenNumber,
-          ),
-        ),
-      );
-    } on FirebaseException catch (e) {
-      // Log the technical detail (code + message) for debugging, but never
-      // surface it directly to the user — a paying patient shouldn't see
-      // "PERMISSION_DENIED" or "FAILED_PRECONDITION: index required".
-      _logError('createVerifiedBooking failed', '${e.code} - ${e.message}');
-      _showError(
-        'Booking could not be saved. '
-        'If money was deducted, please contact the clinic with your payment details.',
-      );
-    } catch (e) {
-      _logError('createVerifiedBooking failed', e);
-      final msg = e.toString().replaceFirst('Exception: ', '');
-      // The duplicate-booking message above is safe to show as-is (it's our
-      // own copy, not backend error text). Anything else falls back to a
-      // generic, non-technical message.
-      final isKnownUserFacingMessage = msg.contains('already has a booking');
-      _showError(
-        isKnownUserFacingMessage
-            ? msg
-            : 'Something went wrong while creating your booking. Please contact the clinic.',
-      );
+    final booking = await FirebaseFirestore.instance.collection('clinic')
+        .doc(widget.clinicId).collection('bookings').doc(bookingId).get();
+    final data = booking.data();
+    if (data == null || data['paymentStatus'] != 'paid' || data['token'] is! int) {
+      throw StateError('Booking confirmation is not available yet.');
     }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('myToken', data['token'] as int);
+    await prefs.setString('myName', data['name'] as String);
+    await prefs.setString('myDate', data['date'] as String);
+    await prefs.setString('myClinicId', widget.clinicId);
+    await prefs.setString('myBookingId', bookingId);
+    if (!mounted) return;
+    Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) =>
+        ConfirmationScreen(name: data['name'] as String, token: data['token'] as int)));
   }
 
   @override
@@ -317,7 +225,7 @@ class _BookingScreenState extends State<BookingScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final scaffoldBg =
-        isDark ? theme.scaffoldBackgroundColor : const Color(0xFFF4F6FA);
+        isDark ? theme.scaffoldBackgroundColor : AppColors.canvas;
     final cardColor = theme.cardColor;
     final textColor = theme.colorScheme.onSurface;
     final subTextColor = isDark ? Colors.grey.shade500 : Colors.grey.shade400;
@@ -333,14 +241,14 @@ class _BookingScreenState extends State<BookingScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               // ---- Header ----
-              Container(
+              AppBrandHeader(child: Container(
                 width: double.infinity,
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
                 decoration: const BoxDecoration(
-                  color: _kPrimary,
+                  color: AppColors.brand,
                   borderRadius: BorderRadius.only(
-                    bottomLeft: Radius.circular(28),
-                    bottomRight: Radius.circular(28),
+                    bottomLeft: Radius.circular(24),
+                    bottomRight: Radius.circular(24),
                   ),
                 ),
                 child: Column(
@@ -352,17 +260,17 @@ class _BookingScreenState extends State<BookingScreen> {
                         padding: const EdgeInsets.all(8),
                         decoration: BoxDecoration(
                           color: Colors.white.withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(10),
+                          borderRadius: BorderRadius.circular(16),
                         ),
                         child: const Icon(Icons.arrow_back,
-                            color: Colors.white, size: 22),
+                            color: AppColors.ink, size: 22),
                       ),
                     ),
                     const SizedBox(height: 16),
                     const Text(
                       'Book Appointment',
                       style: TextStyle(
-                        color: Colors.white,
+                        color: AppColors.ink,
                         fontSize: 24,
                         fontWeight: FontWeight.bold,
                       ),
@@ -370,11 +278,11 @@ class _BookingScreenState extends State<BookingScreen> {
                     const SizedBox(height: 4),
                     const Text(
                       'Just a couple of details and you\'re set',
-                      style: TextStyle(color: Colors.white70, fontSize: 13.5),
+                      style: TextStyle(color: AppColors.muted, fontSize: 13.5),
                     ),
                   ],
                 ),
-              ),
+              )),
 
               Padding(
                 padding: const EdgeInsets.all(20),
@@ -397,8 +305,8 @@ class _BookingScreenState extends State<BookingScreen> {
                           width: double.infinity,
                           padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
-                            color: _kPrimary.withValues(alpha: 0.08),
-                            borderRadius: BorderRadius.circular(14),
+                            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(16),
                           ),
                           child: Row(
                             children: [
@@ -406,7 +314,7 @@ class _BookingScreenState extends State<BookingScreen> {
                                 width: 36,
                                 height: 36,
                                 decoration: const BoxDecoration(
-                                  color: _kPrimary,
+                                  color: AppColors.brand,
                                   shape: BoxShape.circle,
                                 ),
                                 child: const Icon(Icons.people,
@@ -416,8 +324,8 @@ class _BookingScreenState extends State<BookingScreen> {
                               Expanded(
                                 child: Text(
                                   '$waiting patients ahead — ~${waiting * 10} min wait',
-                                  style: const TextStyle(
-                                    color: _kPrimary,
+                                  style: TextStyle(
+                                    color: Theme.of(context).colorScheme.primary,
                                     fontWeight: FontWeight.w600,
                                     fontSize: 13.5,
                                   ),
@@ -444,7 +352,7 @@ class _BookingScreenState extends State<BookingScreen> {
                     Container(
                       decoration: BoxDecoration(
                         color: cardColor,
-                        borderRadius: BorderRadius.circular(14),
+                        borderRadius: BorderRadius.circular(16),
                         boxShadow: [
                           BoxShadow(
                             color: shadowColor,
@@ -459,12 +367,12 @@ class _BookingScreenState extends State<BookingScreen> {
                         decoration: InputDecoration(
                           hintText: 'Enter your full name',
                           hintStyle: TextStyle(color: subTextColor),
-                          prefixIcon: const Icon(Icons.person_outline,
-                              color: _kPrimary),
+                          prefixIcon: Icon(Icons.person_outline,
+                              color: Theme.of(context).colorScheme.primary),
                           filled: true,
                           fillColor: cardColor,
                           border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(16),
                             borderSide: BorderSide.none,
                           ),
                         ),
@@ -480,7 +388,7 @@ class _BookingScreenState extends State<BookingScreen> {
                           horizontal: 16, vertical: 14),
                       decoration: BoxDecoration(
                         color: cardColor,
-                        borderRadius: BorderRadius.circular(14),
+                        borderRadius: BorderRadius.circular(16),
                         boxShadow: [
                           BoxShadow(
                             color: shadowColor,
@@ -491,14 +399,14 @@ class _BookingScreenState extends State<BookingScreen> {
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.phone_outlined,
-                              color: _kPrimary, size: 18),
+                          Icon(Icons.phone_outlined,
+                              color: Theme.of(context).colorScheme.primary, size: 18),
                           const SizedBox(width: 8),
                           Text(
                             '+91 ${widget.phone}',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontWeight: FontWeight.w600,
-                              color: _kPrimary,
+                              color: Theme.of(context).colorScheme.primary,
                             ),
                           ),
                         ],
@@ -511,14 +419,14 @@ class _BookingScreenState extends State<BookingScreen> {
                     SizedBox(
                       width: double.infinity,
                       height: 56,
-                      child: ElevatedButton(
+                      child: MotionPress(child: ElevatedButton(
                         onPressed: _isLoading ? null : _confirmBooking,
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: _kPrimary,
-                          foregroundColor: Colors.white,
+                          backgroundColor: AppColors.brand,
+                          foregroundColor: AppColors.ink,
                           elevation: 0,
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(16),
                           ),
                         ),
                         child: _isLoading
@@ -526,7 +434,7 @@ class _BookingScreenState extends State<BookingScreen> {
                                 width: 24,
                                 height: 24,
                                 child: CircularProgressIndicator(
-                                  color: Colors.white,
+                                  color: AppColors.ink,
                                   strokeWidth: 2.5,
                                 ),
                               )
@@ -537,7 +445,7 @@ class _BookingScreenState extends State<BookingScreen> {
                                   fontWeight: FontWeight.bold,
                                 ),
                               ),
-                      ),
+                      )),
                     ),
                   ],
                 ),

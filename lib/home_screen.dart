@@ -1,12 +1,34 @@
+import 'notification_inbox.dart';
 import 'package:flutter/material.dart';
+import 'app_motion.dart';
+import 'app_theme.dart';
+import 'app_layout.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'clinic_screen.dart';
 import 'profile_screen.dart';
+import 'consultation_screens.dart';
+import 'patient_tools.dart';
 
-const _kPrimary = Color(0xFF008B8B);
+// ---- Palette (sky blue + deep navy) ----
+const _kPrimary = AppColors.brandInk;
+// Sky-blue accent for text/icons on dark surfaces.
+const _kPrimaryLight = AppColors.brand;
+const _kAccent = AppColors.brand; // CTA
+const _kBg = AppColors.canvas;
+const _kSurface = Color(0xFFFFFFFF);
+const _kTint = AppColors.tint;
+const _kText = AppColors.ink;
+const _kTextSecondary = AppColors.muted;
+const _kSuccess = Color(0xFF22A06B);
+const _kDanger = Color(0xFFE5484D);
+const _kSuccessText = Color(0xFF14724A);
+const _kDangerText = Color(0xFFB3282D);
+const _kBorder = AppColors.border;
 
 const List<Map<String, dynamic>> _kSpecialtyFilters = [
   {'label': 'All', 'icon': Icons.apps_rounded},
+  {'label': 'Homeopathy', 'icon': Icons.spa_outlined},
+  {'label': 'Ayurveda', 'icon': Icons.eco_outlined},
   {'label': 'General', 'icon': Icons.medical_services_outlined},
   {'label': 'Dental', 'icon': Icons.sentiment_satisfied_alt_outlined},
   {'label': 'Skin', 'icon': Icons.face_retouching_natural_outlined},
@@ -15,8 +37,6 @@ const List<Map<String, dynamic>> _kSpecialtyFilters = [
   {'label': 'Ortho', 'icon': Icons.accessibility_new_outlined},
 ];
 
-/// Maps each quick-filter chip to keywords that may appear in a clinic's
-/// `specialty` field. Matching is case-insensitive.
 const Map<String, List<String>> _kSpecialtyKeywords = {
   'General': [
     'general',
@@ -25,19 +45,23 @@ const Map<String, List<String>> _kSpecialtyKeywords = {
     'internal medicine',
     'gp',
   ],
+  'Homeopathy': ['homeopathy', 'homoeopathy', 'homeopathic', 'homoeopathic', 'homeo'],
+  'Ayurveda': ['ayurveda', 'ayurvedic', 'ayurved'],
   'Dental': ['dental', 'dentist', 'orthodont', 'oral'],
   'Skin': ['skin', 'dermat'],
   'Eye': ['eye', 'ophthalm', 'optometr'],
   'Child': ['child', 'pediatric', 'paediatric', 'pedo'],
-  // Not just "ortho" — that would also match orthodontist (dental).
   'Ortho': ['orthoped', 'orthopaed'],
 };
 
+String _fmtHour(int h) {
+  final h12 = h % 12 == 0 ? 12 : h % 12;
+  final suffix = h >= 12 && h < 24 ? 'PM' : 'AM';
+  return '$h12:00 $suffix';
+}
+
 class HomeScreen extends StatefulWidget {
   final String phone;
-
-  /// When provided (tab inside MainNavigationScreen), switches to Profile
-  /// tab instead of pushing a new screen.
   final VoidCallback? onProfileTap;
 
   const HomeScreen({super.key, required this.phone, this.onProfileTap});
@@ -50,6 +74,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
   String _activeFilter = 'All';
+  late final Stream<QuerySnapshot<Map<String, dynamic>>> _clinics = FirebaseFirestore.instance.collection('clinic').where('active', isEqualTo: true).snapshots();
 
   String _getGreeting() {
     final hour = DateTime.now().hour;
@@ -60,7 +85,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   bool _isOpenNow(int openHour, int closeHour) {
     final hour = DateTime.now().hour;
-    return hour >= openHour && hour < closeHour;
+    return openHour <= closeHour ? hour >= openHour && hour < closeHour : hour >= openHour || hour < closeHour;
   }
 
   void _handleProfileTap() {
@@ -86,15 +111,22 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final scaffoldBg =
-        isDark ? theme.scaffoldBackgroundColor : const Color(0xFFF4F6FA);
-    final cardColor = theme.cardColor;
-    final textColor = theme.colorScheme.onSurface;
-    final subTextColor = isDark ? Colors.grey.shade400 : Colors.grey.shade600;
-    final chipTextColor = isDark ? Colors.grey.shade300 : Colors.grey.shade700;
+    final scaffoldBg = isDark ? theme.scaffoldBackgroundColor : _kBg;
+    final cardColor = isDark ? theme.cardColor : _kSurface;
+    final textColor = isDark ? theme.colorScheme.onSurface : _kText;
+    final subTextColor = isDark ? Colors.grey.shade400 : _kTextSecondary;
+    final chipTextColor = isDark ? Colors.grey.shade300 : _kTextSecondary;
+    final accent = isDark ? _kPrimaryLight : _kPrimary;
     final shadowColor = isDark
         ? Colors.black.withValues(alpha: 0.4)
-        : Colors.black.withValues(alpha: 0.05);
+        : _kPrimary.withValues(alpha: 0.04);
+
+    // Search bar: translucent glass on dark, white card on light.
+    final searchFill =
+        isDark ? theme.cardColor : cardColor;
+    final searchText = isDark ? Colors.white : textColor;
+    final searchHint = isDark ? Colors.white70 : subTextColor;
+    final searchIcon = isDark ? Colors.white : _kPrimary;
 
     return Scaffold(
       backgroundColor: scaffoldBg,
@@ -103,13 +135,17 @@ class _HomeScreenState extends State<HomeScreen> {
           slivers: [
             // ---- Header ----
             SliverToBoxAdapter(
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+              child: AppBrandHeader(child: Container(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 18),
                 decoration: const BoxDecoration(
-                  color: _kPrimary,
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [AppColors.brand, AppColors.brand],
+                  ),
                   borderRadius: BorderRadius.only(
-                    bottomLeft: Radius.circular(28),
-                    bottomRight: Radius.circular(28),
+                    bottomLeft: Radius.circular(24),
+                    bottomRight: Radius.circular(24),
                   ),
                 ),
                 child: Column(
@@ -121,89 +157,95 @@ class _HomeScreenState extends State<HomeScreen> {
                         const Text(
                           'DocQue',
                           style: TextStyle(
-                            color: Colors.white,
+                            color: AppColors.ink,
                             fontSize: 20,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
+                        const Spacer(),
+                        const NotificationInboxButton(),
                         GestureDetector(
                           onTap: _handleProfileTap,
-                          child: const Tooltip(
+                          child: SizedBox(
+                            width: 48, height: 48,
+                            child: Tooltip(
                             message: 'My Profile',
                             child: CircleAvatar(
                               backgroundColor: Colors.white,
-                              radius: 20,
-                              child: Icon(Icons.person, color: _kPrimary),
+                              radius: 18,
+                              child: Icon(Icons.person_outline_rounded, color: AppColors.brandInk),
+                            ),
                             ),
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 10),
                     Text(
-                      '${_getGreeting()} 👋',
-                      style: const TextStyle(
-                        color: Colors.white70,
+                      _getGreeting(),
+                      style: TextStyle(
+                        color: AppColors.ink.withValues(alpha: 0.9),
                         fontSize: 14,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
                     const SizedBox(height: 4),
                     const Text(
-                      'Find & book your doctor',
+                      'Find your doctor.',
                       style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 24,
+                        color: AppColors.ink,
+                        fontSize: 22,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 14),
                     Container(
                       decoration: BoxDecoration(
-                        color: cardColor,
-                        borderRadius: BorderRadius.circular(14),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.12),
-                            blurRadius: 16,
-                            offset: const Offset(0, 6),
-                          ),
-                        ],
+                        color: searchFill,
+                        borderRadius: BorderRadius.circular(16),
+                        boxShadow: isDark
+                            ? null
+                            : [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.03),
+                                  blurRadius: 16,
+                                  offset: const Offset(0, 6),
+                                ),
+                              ],
                       ),
                       child: TextField(
                         controller: _searchController,
-                        style: TextStyle(color: textColor),
+                        style: TextStyle(color: searchText, fontSize: 14),
+                        cursorColor: searchIcon,
                         onChanged: (value) =>
                             setState(() => _searchQuery = value),
                         decoration: InputDecoration(
-                          hintText: 'Search clinics, doctors, specialty...',
-                          hintStyle: TextStyle(color: subTextColor),
-                          prefixIcon:
-                              const Icon(Icons.search, color: _kPrimary),
+                          hintText: 'Search doctors or clinics',
+                          hintStyle: TextStyle(color: searchHint),
+                          prefixIcon: Icon(Icons.search, color: searchIcon),
                           suffixIcon: _searchQuery.isEmpty
                               ? null
-                              : IconButton(
-                                  icon: const Icon(Icons.clear,
-                                      color: Colors.grey),
+                              : MotionPress(child: IconButton(
+                                  icon: Icon(Icons.clear, color: searchHint),
                                   onPressed: () {
                                     _searchController.clear();
                                     setState(() => _searchQuery = '');
                                   },
-                                ),
+                                )),
                           filled: true,
-                          fillColor: cardColor,
+                          fillColor: searchFill,
                           contentPadding:
-                              const EdgeInsets.symmetric(vertical: 14),
+                              const EdgeInsets.symmetric(vertical: 12),
                           border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(16),
                             borderSide: BorderSide.none,
                           ),
                           enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(16),
                             borderSide: BorderSide.none,
                           ),
                           focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(16),
                             borderSide: BorderSide.none,
                           ),
                         ),
@@ -211,15 +253,28 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ],
                 ),
-              ),
+              )),
             ),
 
+            const SliverToBoxAdapter(child: CurrentAppointmentCard()),
+            SliverToBoxAdapter(child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+              child: Material(color: Theme.of(context).colorScheme.surface,
+                borderRadius: BorderRadius.circular(18),
+                child: ListTile(
+                  leading: const Icon(Icons.chat_bubble_outline_rounded, color: AppColors.brandInk),
+                  title: const Text('Consult a doctor online', style: TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: const Text('Private text chat · pay after acceptance'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ConsultationHub())),
+                )),
+            )),
             // ---- Specialty quick filters ----
             SliverToBoxAdapter(
               child: SizedBox(
-                height: 110,
+                height: 94,
                 child: ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 6),
                   scrollDirection: Axis.horizontal,
                   itemCount: _kSpecialtyFilters.length,
                   separatorBuilder: (_, __) => const SizedBox(width: 12),
@@ -235,24 +290,22 @@ class _HomeScreenState extends State<HomeScreen> {
                       },
                       child: Column(
                         children: [
-                          Container(
-                            width: 52,
-                            height: 52,
+                          AnimatedContainer(
+                            duration: motionReduced(context) ? Duration.zero : const Duration(milliseconds: 180),
+                            width: 44,
+                            height: 44,
                             decoration: BoxDecoration(
-                              color:
-                                  isActive ? _kPrimary : Colors.transparent,
+                              color: isActive
+                                  ? AppColors.brand
+                                  : (isDark ? Colors.transparent : _kTint),
                               borderRadius: BorderRadius.circular(16),
-                              border: isActive
+                              border: isActive || !isDark
                                   ? null
-                                  : Border.all(
-                                      color: isDark
-                                          ? Colors.grey.shade700
-                                          : Colors.grey.shade300,
-                                    ),
+                                  : Border.all(color: Colors.grey.shade700),
                             ),
                             child: Icon(
                               item['icon'] as IconData,
-                              color: isActive ? Colors.white : _kPrimary,
+                              color: isActive ? AppColors.ink : accent,
                               size: 24,
                             ),
                           ),
@@ -266,7 +319,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               fontWeight: isActive
                                   ? FontWeight.bold
                                   : FontWeight.w500,
-                              color: isActive ? _kPrimary : chipTextColor,
+                              color: isActive ? accent : chipTextColor,
                             ),
                           ),
                         ],
@@ -294,33 +347,47 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
 
             // ---- Clinic list ----
-            StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance
-                  .collection('clinic')
-                  .where('active', isEqualTo: true)
-                  .snapshots(),
+            StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: _clinics,
               builder: (context, snapshot) {
                 if (snapshot.hasError) {
-                  return const SliverFillRemaining(
+                  return SliverFillRemaining(
+                    hasScrollBody: false,
                     child: Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.wifi_off, color: Colors.grey, size: 48),
-                          SizedBox(height: 16),
-                          Text(
-                            'Unable to load clinics. Check your connection.',
-                            style: TextStyle(color: Colors.grey, fontSize: 16),
-                            textAlign: TextAlign.center,
-                          ),
-                        ],
+                      child: Padding(
+                        padding: const EdgeInsets.all(32),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.wifi_off, color: subTextColor, size: 48),
+                            const SizedBox(height: 16),
+                            Text(
+                              'Unable to load clinics. Check your connection.',
+                              style:
+                                  TextStyle(color: subTextColor, fontSize: 16),
+                              textAlign: TextAlign.center,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   );
                 }
+
+                // Skeleton cards instead of a lone spinner.
                 if (!snapshot.hasData) {
-                  return const SliverFillRemaining(
-                    child: Center(child: CircularProgressIndicator()),
+                  return SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                    sliver: SliverList(
+                      delegate: SliverChildBuilderDelegate(
+                        (context, index) => _SkeletonCard(
+                          cardColor: cardColor,
+                          isDark: isDark,
+                          shadowColor: shadowColor,
+                        ),
+                        childCount: 3,
+                      ),
+                    ),
                   );
                 }
 
@@ -334,7 +401,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   final doctor =
                       (clinic['doctor'] ?? '').toString().toLowerCase();
                   final specialty =
-                      (clinic['specialty'] ?? '').toString().toLowerCase();
+                      "${clinic.data()['specialty'] ?? ''} ${clinic.data()['systemOfMedicine'] ?? ''}".toLowerCase();
                   final location =
                       (clinic['location'] ?? '').toString().toLowerCase();
 
@@ -354,29 +421,50 @@ class _HomeScreenState extends State<HomeScreen> {
                   final emptyMessage = query.isNotEmpty
                       ? 'No results for "$_searchQuery"'
                       : (_activeFilter != 'All'
-                          ? 'No clinics for $_activeFilter'
+                          ? 'No clinics match "$_activeFilter"'
                           : 'No clinics available');
 
                   return SliverFillRemaining(
+                    hasScrollBody: false,
                     child: Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Icon(
-                            Icons.search_off,
-                            color: Colors.grey,
-                            size: 64,
-                          ),
-                          const SizedBox(height: 16),
-                          Text(
-                            emptyMessage,
-                            style: const TextStyle(
-                              color: Colors.grey,
-                              fontSize: 16,
+                      child: Padding(
+                        padding: const EdgeInsets.all(32),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.search_off,
+                              color: subTextColor,
+                              size: 64,
                             ),
-                            textAlign: TextAlign.center,
-                          ),
-                        ],
+                            const SizedBox(height: 16),
+                            Text(
+                              emptyMessage,
+                              style: TextStyle(
+                                color: subTextColor,
+                                fontSize: 16,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                            if (_activeFilter != 'All' ||
+                                _searchQuery.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              MotionPress(child: TextButton(
+                                onPressed: () {
+                                  _searchController.clear();
+                                  setState(() {
+                                    _searchQuery = '';
+                                    _activeFilter = 'All';
+                                  });
+                                },
+                                child: Text(
+                                  'Clear filters',
+                                  style: TextStyle(color: accent),
+                                ),
+                              )),
+                            ],
+                          ],
+                        ),
                       ),
                     ),
                   );
@@ -388,20 +476,24 @@ class _HomeScreenState extends State<HomeScreen> {
                     delegate: SliverChildBuilderDelegate(
                       (context, index) {
                         final clinic = filteredClinics[index];
-                        // Firestore preserves whatever numeric type was
-                        // written (int or double), so cast via `num` first
-                        // rather than straight to `int` — a doc saved with
-                        // e.g. openHour: 9.0 would otherwise throw here.
+                        final clinicData =
+                            (clinic.data() as Map<String, dynamic>?) ?? {};
                         final openHour =
                             ((clinic['openHour'] ?? 9) as num).toInt();
                         final closeHour =
                             ((clinic['closeHour'] ?? 18) as num).toInt();
-                        final clinicData =
-                            (clinic.data() as Map<String, dynamic>?) ?? {};
                         final consultationFee =
                             (clinicData['consultationFee'] ?? 0) as num;
                         final bookingFee =
-                            (clinicData['bookingFee'] ?? 0) as num;
+                            (clinicData['bookingFee'] ?? 19) as num;
+
+                        // Optional live-queue fields. Rename to match what
+                        // your staff dashboard actually writes.
+                        final queueCount =
+                            (clinicData['queueCount'] as num?)?.toInt();
+                        final nowServing =
+                            (clinicData['nowServing'] as num?)?.toInt();
+
                         return _ClinicCard(
                           name: clinic['name'] ?? '',
                           doctor: clinic['doctor'] ?? '',
@@ -409,6 +501,9 @@ class _HomeScreenState extends State<HomeScreen> {
                           location: clinic['location'] ?? '',
                           timing: clinic['timing'] ?? '',
                           isOpen: _isOpenNow(openHour, closeHour),
+                          openHour: openHour,
+                          queueCount: queueCount,
+                          nowServing: nowServing,
                           cardColor: cardColor,
                           textColor: textColor,
                           subTextColor: subTextColor,
@@ -455,6 +550,9 @@ class _ClinicCard extends StatelessWidget {
   final String location;
   final String timing;
   final bool isOpen;
+  final int openHour;
+  final int? queueCount;
+  final int? nowServing;
   final Color cardColor;
   final Color textColor;
   final Color subTextColor;
@@ -468,6 +566,9 @@ class _ClinicCard extends StatelessWidget {
     required this.location,
     required this.timing,
     required this.isOpen,
+    required this.openHour,
+    required this.queueCount,
+    required this.nowServing,
     required this.cardColor,
     required this.textColor,
     required this.subTextColor,
@@ -486,177 +587,366 @@ class _ClinicCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final chipBg = isDark ? Colors.grey.shade800 : Colors.grey.shade100;
-    final dividerColor = isDark ? Colors.grey.shade800 : Colors.grey.shade100;
+    final accent = isDark ? _kPrimaryLight : _kPrimary;
+    final chipBg = isDark ? Colors.grey.shade800 : _kTint;
+    final chipText = isDark ? Colors.grey.shade300 : _kPrimary;
+    final statusColor = isOpen ? _kSuccess : _kDanger;
+    // Lighter text on dark so the chip stays readable.
+    final statusTextColor = isOpen
+        ? (isDark ? const Color(0xFF4ADE9B) : _kSuccessText)
+        : (isDark ? const Color(0xFFFF8A8E) : _kDangerText);
+    final showQueue = isOpen && queueCount != null;
 
-    return GestureDetector(
-      onTap: onTap,
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: shadowColor,
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Material(
+        color: cardColor,
+        borderRadius: BorderRadius.circular(20),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: onTap,
+          child: Ink(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: isDark ? Colors.grey.shade800 : _kBorder,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [AppColors.tint, AppColors.tint],
+                        ),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Center(
+                        child: Text(
+                          _initials(doctor.isNotEmpty ? doctor : name),
+                          style: const TextStyle(
+                            color: AppColors.ink,
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            name,
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                              color: textColor,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            doctor,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              color: accent,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          if (specialty.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: chipBg,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  specialty,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: chipText,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: statusColor.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: statusColor,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            isOpen ? 'Open' : 'Closed',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: statusTextColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+
+                // ---- Live queue (the differentiator) ----
+                if (showQueue) ...[
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    runSpacing: 4,
+                    children: [
+                      _Pulse(
+                        child: Container(
+                          width: 8,
+                          height: 8,
+                          decoration: const BoxDecoration(
+                            color: _kSuccess,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        queueCount == 0
+                            ? 'No wait · Queue live'
+                            : '$queueCount waiting',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: textColor,
+                        ),
+                      ),
+                      if (nowServing != null) ...[
+                        Text(
+                          '  ·  Now serving #$nowServing',
+                          style: TextStyle(fontSize: 13, color: subTextColor),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                ],
+
+                Row(children: [
+                  Icon(Icons.location_on_outlined, color: subTextColor, size: 15),
+                  const SizedBox(width: 5),
+                  Expanded(child: Text(location,
+                    style: TextStyle(color: subTextColor, fontSize: 12),
+                    maxLines: 2, overflow: TextOverflow.ellipsis)),
+                ]),
+                const SizedBox(height: 5),
+                Row(children: [
+                  Icon(Icons.access_time_rounded, color: subTextColor, size: 15),
+                  const SizedBox(width: 5),
+                  Expanded(child: Text(timing,
+                    style: TextStyle(color: subTextColor, fontSize: 12),
+                    maxLines: 2, overflow: TextOverflow.ellipsis)),
+                ]),
+                const SizedBox(height: 12),
+
+                // Open: sky-blue action. Closed: quiet outlined button with the
+                // reopening time, so it doesn't look like a normal booking.
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: isOpen
+                      ? MotionPress(child: ElevatedButton(
+                          onPressed: onTap,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: _kAccent,
+                            foregroundColor: _kText,
+                            elevation: 0,
+                            minimumSize: const Size(48, 48),
+                            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                          ),
+                          child: const Text(
+                            'Book appointment',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ))
+                      : MotionPress(child: OutlinedButton(
+                          onPressed: onTap,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: accent,
+                            side: BorderSide(color: accent.withValues(alpha: 0.6)),
+                            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                          ),
+                          child: Text(
+                            'Closed · Opens ${_fmtHour(openHour)}',
+                            style:
+                                const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        )),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Gently fades its child in and out (live dot, skeleton shimmer).
+class _Pulse extends StatefulWidget {
+  final Widget child;
+  const _Pulse({required this.child});
+
+  @override
+  State<_Pulse> createState() => _PulseState();
+}
+
+class _PulseState extends State<_Pulse> with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  );
+
+  late final Animation<double> _opacity =
+      Tween<double>(begin: 0.35, end: 1.0).animate(
+    CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (motionReduced(context)) { _controller.stop(); _controller.value = 1; }
+    else if (!_controller.isAnimating) { _controller.repeat(reverse: true); }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      FadeTransition(opacity: _opacity, child: widget.child);
+}
+
+class _SkeletonCard extends StatelessWidget {
+  final Color cardColor;
+  final bool isDark;
+  final Color shadowColor;
+
+  const _SkeletonCard({
+    required this.cardColor,
+    required this.isDark,
+    required this.shadowColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final block = isDark ? Colors.grey.shade800 : _kTint;
+
+    Widget bar(double w, double h) => Container(
+          width: w,
+          height: h,
+          decoration: BoxDecoration(
+            color: block,
+            borderRadius: BorderRadius.circular(6),
+          ),
+        );
+
+    return _Pulse(
       child: Container(
         margin: const EdgeInsets.only(bottom: 14),
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
           color: cardColor,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: isDark ? Colors.grey.shade800 : Colors.grey.shade200,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: shadowColor,
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
-          ],
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: isDark ? Colors.grey.shade800 : _kBorder),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Container(
                   width: 52,
                   height: 52,
                   decoration: BoxDecoration(
-                    color: _kPrimary,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Center(
-                    child: Text(
-                      _initials(doctor.isNotEmpty ? doctor : name),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
+                    color: block,
+                    borderRadius: BorderRadius.circular(16),
                   ),
                 ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        name,
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: textColor,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        doctor,
-                        style: const TextStyle(
-                          fontSize: 13.5,
-                          color: _kPrimary,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      if (specialty.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: chipBg,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              specialty,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                color: subTextColor,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: isOpen
-                        ? Colors.green.withValues(alpha: 0.1)
-                        : Colors.red.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 6,
-                        height: 6,
-                        decoration: BoxDecoration(
-                          color: isOpen ? Colors.green : Colors.red,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        isOpen ? 'Open' : 'Closed',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          color: isOpen
-                              ? Colors.green.shade700
-                              : Colors.red.shade700,
-                        ),
-                      ),
-                    ],
-                  ),
+                const SizedBox(width: 10),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    bar(140, 14),
+                    const SizedBox(height: 8),
+                    bar(100, 12),
+                    const SizedBox(height: 8),
+                    bar(70, 10),
+                  ],
                 ),
               ],
             ),
+            const SizedBox(height: 18),
+            bar(double.infinity, 12),
             const SizedBox(height: 14),
-            Container(height: 1, color: dividerColor),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Icon(Icons.location_on_outlined, color: subTextColor, size: 16),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: Text(
-                    location,
-                    style: TextStyle(color: subTextColor, fontSize: 13),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Icon(Icons.access_time, color: subTextColor, size: 16),
-                const SizedBox(width: 4),
-                Text(
-                  timing,
-                  style: TextStyle(color: subTextColor, fontSize: 13),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton(
-                onPressed: onTap,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: _kPrimary,
-                  side: const BorderSide(color: _kPrimary),
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                child: const Text(
-                  'Book Appointment',
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
+            Container(
+              height: 44,
+              decoration: BoxDecoration(
+                color: block,
+                borderRadius: BorderRadius.circular(16),
               ),
             ),
           ],

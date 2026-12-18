@@ -1,0 +1,17 @@
+// Insert INSIDE match /databases/{database}/documents in your EXISTING rules.
+// Do not replace the existing clinic/chat/user rules with this fragment.
+// These collections are accessed through authenticated Cloud Functions only.
+// Remove any broad wildcard rule allowing access to all documents: Firestore
+// allows access if ANY matching allow rule grants it, even if this one denies it.
+match /doctorEarnings/{document=**} { allow read, write: if false; }
+match /doctorPayoutBatches/{document=**} { allow read, write: if false; }
+match /doctorSettlementAccounts/{document=**} { allow read, write: if false; }
+match /marketplaceConfig/{document=**} { allow read, write: if false; }
+match /marketplaceRefunds/{document=**} { allow read, write: if false; }
+match /financeAudit/{document=**} { allow read, write: if false; }
+match /clinicBookingPayments/{document=**} { allow read, write: if false; }
+match /clinicBookingRefunds/{document=**} { allow read, write: if false; }
+match /clinicBookingPaymentClaims/{document=**} { allow read, write: if false; }
+match /paymentHelpCases/{document=**} { allow read, write: if false; }
+match /clinic/{clinicId}/paymentAttempts/{document=**} { allow read, write: if false; }
+match /clinic/{clinicId}/bookingReservations/{document=**} { allow read, write: if false; }

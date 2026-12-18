@@ -1,0 +1,66 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function userDoc() {
+      return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
+    }
+    function isStaff() {
+      return request.auth != null && userDoc().role == 'staff';
+    }
+    function staffClinicId() { return userDoc().clinicId; }
+
+    // Existing prescription policy preserved.
+    match /prescriptions/{clinicId}/{fileName} {
+      allow read: if isStaff() && staffClinicId() == clinicId;
+      allow write: if isStaff() && staffClinicId() == clinicId && (
+        request.resource == null || (
+          request.resource.size < 10 * 1024 * 1024 &&
+          request.resource.contentType.matches('image/(jpeg|png|webp)')
+        )
+      );
+    }
+
+    match /{media}/{consultationId}/{uploaderUid}/{messageId} {
+      function consultation() {
+        return firestore.get(/databases/(default)/documents/consultations/$(consultationId)).data;
+      }
+      function participant(c) {
+        return request.auth != null &&
+          (request.auth.uid == c.patientUid || request.auth.uid == c.doctorUid);
+      }
+      function freeTest(c) {
+        return c.get('isFreeTest', false) == true && c.feePaise == 0 && c.paymentStatus == 'not_required';
+      }
+      function open(c) {
+        return c.status == 'active' && request.time < c.expiresAt &&
+          (c.paymentStatus == 'paid' || freeTest(c)) &&
+          (freeTest(c) || c.get('firstDoctorReplyAt', null) != null || request.time < c.firstReplyBy);
+      }
+      function messageExists() {
+        return firestore.exists(/databases/(default)/documents/consultations/$(consultationId)/messages/$(messageId));
+      }
+      function postedMedia() {
+        let record = firestore.get(/databases/(default)/documents/consultations/$(consultationId)/messages/$(messageId));
+        return record != null && record.data.senderUid == uploaderUid &&
+          record.data.get(media == 'consultationImages' ? 'image' : 'voice', {}).get('path', '') ==
+            media + '/' + consultationId + '/' + uploaderUid + '/' + messageId;
+      }
+      function supportedMedia() {
+        return media == 'consultationImages' || media == 'consultationVoice';
+      }
+      // The sender may inspect their draft; the other participant sees posted images.
+      // Closed consultations remain readable to their two participants.
+      allow get: if supportedMedia() && participant(consultation()) &&
+        (request.auth.uid == uploaderUid || postedMedia());
+      allow list: if false;
+      allow create: if supportedMedia() && resource == null && participant(consultation()) && request.auth.uid == uploaderUid &&
+        messageId.matches('[A-Za-z0-9_-]{1,128}') && open(consultation()) &&
+        request.resource.size > 0 && !messageExists() &&
+        ((media == 'consultationImages' && request.resource.size <= 5 * 1024 * 1024 && request.resource.contentType == 'image/png') ||
+         (media == 'consultationVoice' && request.resource.size <= 4 * 1024 * 1024 && request.resource.contentType == 'audio/mp4'));
+      allow update: if false;
+      // Only unattached drafts may be removed by their uploader.
+      allow delete: if supportedMedia() && participant(consultation()) && request.auth.uid == uploaderUid && !messageExists();
+    }
+  }
+}

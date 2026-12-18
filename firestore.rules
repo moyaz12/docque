@@ -13,43 +13,14 @@ service cloud.firestore {
       allow read: if true;
       allow create: if false;
       allow delete: if false;
-      allow update: if isStaff() ||
-        (
-          isSignedIn() &&
-          request.resource.data.diff(resource.data)
-            .affectedKeys()
-            .hasOnly(['nextToken', 'lastTokenDate']) &&
-          request.resource.data.nextToken is int &&
-          request.resource.data.lastTokenDate is string &&
-          (
-            (
-              request.resource.data.lastTokenDate == resource.data.lastTokenDate &&
-              request.resource.data.nextToken == resource.data.nextToken + 1
-            ) ||
-            (
-              request.resource.data.lastTokenDate != resource.data.lastTokenDate &&
-              request.resource.data.nextToken == 2
-            )
-          )
-        );
+      // Token allocation is performed exclusively by the payment backend.
+      allow update: if isStaff();
 
       match /bookings/{bookingId} {
         allow read: if isSignedIn();
 
-        allow create: if isStaff() ||
-          (
-            isSignedIn() &&
-            ('+91' + request.resource.data.phone) == request.auth.token.phone_number &&
-            request.resource.data.status == 'waiting' &&
-            request.resource.data.token is int &&
-            request.resource.data.token > 0 &&
-            request.resource.data.name is string &&
-            request.resource.data.name.size() > 1 &&
-            request.resource.data.date is string &&
-            request.resource.data.keys().hasOnly([
-              'name', 'phone', 'token', 'date', 'status', 'createdAt', 'fcmToken'
-            ])
-          );
+        // Patient bookings are created by Admin SDK after capture is verified.
+        allow create: if isStaff();
 
         allow update: if isStaff() ||
           (
@@ -69,6 +40,24 @@ service cloud.firestore {
 
       match /settings/{doc} {
         allow read, write: if isStaff();
+      }
+    }
+
+    // Doctor profiles are provisioned by an administrator after credential review.
+    match /chatDoctors/{doctorUid} {
+      allow read: if (resource.data.enabled == true && resource.data.verified == true) ||
+        (isSignedIn() && request.auth.uid == doctorUid);
+      allow write: if false;
+    }
+    match /consultations/{consultationId} {
+      function member(data) {
+        return isSignedIn() && (request.auth.uid == data.patientUid || request.auth.uid == data.doctorUid);
+      }
+      allow read: if member(resource.data);
+      allow write: if false;
+      match /messages/{messageId} {
+        allow read: if member(get(/databases/$(database)/documents/consultations/$(consultationId)).data);
+        allow write: if false;
       }
     }
 

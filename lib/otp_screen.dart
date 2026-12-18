@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'app_motion.dart';
+import 'app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:pinput/pinput.dart';
 import 'main_navigation_screen.dart';
 
-const _kPrimary = Color(0xFF008B8B);
+const _kPrimary = AppColors.brandInk;
 
 class OtpScreen extends StatefulWidget {
   final String phone;
@@ -116,7 +118,8 @@ class _OtpScreenState extends State<OtpScreen> {
       _canResend = false;
     });
 
-    await FirebaseAuth.instance.verifyPhoneNumber(
+    try {
+      await FirebaseAuth.instance.verifyPhoneNumber(
       phoneNumber: '+91${widget.phone}',
       forceResendingToken: _forceResendingToken,
       verificationCompleted: (PhoneAuthCredential credential) {
@@ -153,7 +156,13 @@ class _OtpScreenState extends State<OtpScreen> {
         );
       },
       codeAutoRetrievalTimeout: (String verificationId) {},
-    );
+      );
+    } catch (error) {
+      debugPrint('[OtpScreen] resend request could not start: $error');
+      if (!mounted) return;
+      setState(() { _isLoading = false; _canResend = true; });
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not resend the code. Please try again.')));
+    }
   }
 
   Future<void> _verifyOtp() async {
@@ -234,12 +243,12 @@ class _OtpScreenState extends State<OtpScreen> {
       appBar: AppBar(
         backgroundColor: scaffoldBg,
         elevation: 0,
-        leading: IconButton(
+        leading: MotionPress(child: IconButton(
           icon: Icon(Icons.arrow_back, color: textColor),
           onPressed: () => Navigator.pop(context),
-        ),
+        )),
       ),
-      body: Padding(
+      body: SingleChildScrollView(
         padding: const EdgeInsets.all(24.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -289,7 +298,7 @@ class _OtpScreenState extends State<OtpScreen> {
                   ),
                   decoration: BoxDecoration(
                     color: pinFillColor,
-                    border: Border.all(color: _kPrimary, width: 2),
+                    border: Border.all(color: Theme.of(context).colorScheme.primary, width: 2),
                     borderRadius: BorderRadius.circular(12),
                   ),
                 ),
@@ -299,17 +308,17 @@ class _OtpScreenState extends State<OtpScreen> {
             const SizedBox(height: 24),
             Center(
               child: _canResend
-                  ? TextButton(
+                  ? MotionPress(child: TextButton(
                       onPressed: _isLoading ? null : _resendOtp,
-                      child: const Text(
+                      child: Text(
                         'Resend OTP',
                         style: TextStyle(
-                          color: _kPrimary,
+                          color: Theme.of(context).colorScheme.primary,
                           fontWeight: FontWeight.w600,
                           fontSize: 15,
                         ),
                       ),
-                    )
+                    ))
                   : Text(
                       'Resend OTP in $_resendCountdown seconds',
                       style: TextStyle(color: subTextColor, fontSize: 14),
@@ -319,11 +328,11 @@ class _OtpScreenState extends State<OtpScreen> {
             SizedBox(
               width: double.infinity,
               height: 56,
-              child: ElevatedButton(
+              child: MotionPress(child: ElevatedButton(
                 onPressed: _isLoading ? null : _verifyOtp,
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: _kPrimary,
-                  foregroundColor: Colors.white,
+                  backgroundColor: AppColors.brand,
+                  foregroundColor: AppColors.ink,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
@@ -344,7 +353,7 @@ class _OtpScreenState extends State<OtpScreen> {
                           fontWeight: FontWeight.bold,
                         ),
                       ),
-              ),
+              )),
             ),
           ],
         ),

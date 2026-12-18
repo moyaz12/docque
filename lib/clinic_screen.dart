@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import 'app_motion.dart';
+import 'app_theme.dart';
+import 'app_layout.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 import 'booking_screen.dart';
 import 'token_screen.dart';
 
-const _kPrimary = Color(0xFF008B8B);
+const _kPrimary = AppColors.brandInk;
 
 class ClinicScreen extends StatefulWidget {
   final String phone;
@@ -31,7 +34,7 @@ class ClinicScreen extends StatefulWidget {
     this.openHour = 9,
     this.closeHour = 18,
     this.consultationFee = 0,
-    this.bookingFee = 0,
+    this.bookingFee = 19,
   });
 
   @override
@@ -61,14 +64,14 @@ class _ClinicScreenState extends State<ClinicScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final scaffoldBg =
-        isDark ? theme.scaffoldBackgroundColor : const Color(0xFFF4F6FA);
+        isDark ? theme.scaffoldBackgroundColor : AppColors.canvas;
     final cardColor = theme.cardColor;
     final textColor = theme.colorScheme.onSurface;
     final subTextColor = isDark ? Colors.grey.shade400 : Colors.grey.shade600;
     final dividerColor = isDark ? Colors.grey.shade800 : Colors.grey.shade200;
     final shadowColor = isDark
         ? Colors.black.withValues(alpha: 0.4)
-        : Colors.black.withValues(alpha: 0.05);
+        : Colors.black.withValues(alpha: 0.03);
 
     final today = _today;
     final now = DateTime.now();
@@ -83,14 +86,14 @@ class _ClinicScreenState extends State<ClinicScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               // ---- Header ----
-              Container(
+              AppBrandHeader(child: Container(
                 width: double.infinity,
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
                 decoration: const BoxDecoration(
-                  color: _kPrimary,
+                  color: AppColors.brand,
                   borderRadius: BorderRadius.only(
-                    bottomLeft: Radius.circular(28),
-                    bottomRight: Radius.circular(28),
+                    bottomLeft: Radius.circular(24),
+                    bottomRight: Radius.circular(24),
                   ),
                 ),
                 child: Column(
@@ -104,10 +107,10 @@ class _ClinicScreenState extends State<ClinicScreen> {
                             padding: const EdgeInsets.all(8),
                             decoration: BoxDecoration(
                               color: Colors.white.withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(10),
+                              borderRadius: BorderRadius.circular(16),
                             ),
                             child: const Icon(Icons.arrow_back,
-                                color: Colors.white, size: 22),
+                                color: AppColors.ink, size: 22),
                           ),
                         ),
                         if (isClosed) ...[
@@ -127,7 +130,7 @@ class _ClinicScreenState extends State<ClinicScreen> {
                                 Text(
                                   'Closed',
                                   style: TextStyle(
-                                    color: Colors.white,
+                                    color: AppColors.ink,
                                     fontSize: 12,
                                     fontWeight: FontWeight.bold,
                                   ),
@@ -156,8 +159,8 @@ class _ClinicScreenState extends State<ClinicScreen> {
                                     ? widget.doctorName
                                     : widget.clinicName,
                               ),
-                              style: const TextStyle(
-                                color: _kPrimary,
+                              style: TextStyle(
+                                color: AppColors.brandInk,
                                 fontSize: 20,
                                 fontWeight: FontWeight.bold,
                               ),
@@ -174,7 +177,7 @@ class _ClinicScreenState extends State<ClinicScreen> {
                                 style: const TextStyle(
                                   fontSize: 21,
                                   fontWeight: FontWeight.bold,
-                                  color: Colors.white,
+                                  color: AppColors.ink,
                                 ),
                               ),
                               const SizedBox(height: 2),
@@ -182,7 +185,7 @@ class _ClinicScreenState extends State<ClinicScreen> {
                                 widget.doctorName,
                                 style: const TextStyle(
                                   fontSize: 14.5,
-                                  color: Colors.white,
+                                  color: AppColors.ink,
                                 ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -202,7 +205,7 @@ class _ClinicScreenState extends State<ClinicScreen> {
                                       widget.specialty,
                                       style: const TextStyle(
                                         fontSize: 11.5,
-                                        color: Colors.white,
+                                        color: AppColors.ink,
                                         fontWeight: FontWeight.w500,
                                       ),
                                     ),
@@ -217,31 +220,31 @@ class _ClinicScreenState extends State<ClinicScreen> {
                     Row(
                       children: [
                         const Icon(Icons.location_on_outlined,
-                            color: Colors.white70, size: 16),
+                            color: AppColors.muted, size: 16),
                         const SizedBox(width: 4),
                         Expanded(
                           child: Text(
                             widget.location,
                             style: const TextStyle(
-                                color: Colors.white70, fontSize: 13),
+                                color: AppColors.muted, fontSize: 13),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
                         const SizedBox(width: 12),
                         const Icon(Icons.access_time,
-                            color: Colors.white70, size: 16),
+                            color: AppColors.muted, size: 16),
                         const SizedBox(width: 4),
                         Text(
                           widget.timing,
                           style: const TextStyle(
-                              color: Colors.white70, fontSize: 13),
+                              color: AppColors.muted, fontSize: 13),
                         ),
                       ],
                     ),
                   ],
                 ),
-              ),
+              )),
 
               Padding(
                 padding: const EdgeInsets.all(20),
@@ -255,7 +258,7 @@ class _ClinicScreenState extends State<ClinicScreen> {
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
                           color: Colors.red.withValues(alpha: 0.06),
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius: BorderRadius.circular(16),
                           border: Border.all(
                               color: Colors.red.withValues(alpha: 0.2)),
                         ),
@@ -294,7 +297,7 @@ class _ClinicScreenState extends State<ClinicScreen> {
                             padding: const EdgeInsets.all(20),
                             decoration: BoxDecoration(
                               color: Colors.red.withValues(alpha: 0.05),
-                              borderRadius: BorderRadius.circular(18),
+                              borderRadius: BorderRadius.circular(20),
                               border: Border.all(
                                   color: Colors.red.withValues(alpha: 0.2)),
                             ),
@@ -338,7 +341,7 @@ class _ClinicScreenState extends State<ClinicScreen> {
                           padding: const EdgeInsets.all(20),
                           decoration: BoxDecoration(
                             color: cardColor,
-                            borderRadius: BorderRadius.circular(18),
+                            borderRadius: BorderRadius.circular(20),
                             boxShadow: [
                               BoxShadow(
                                 color: shadowColor,
@@ -351,8 +354,8 @@ class _ClinicScreenState extends State<ClinicScreen> {
                             children: [
                               Row(
                                 children: [
-                                  const Icon(Icons.groups_outlined,
-                                      color: _kPrimary, size: 18),
+                                  Icon(Icons.groups_outlined,
+                                      color: Theme.of(context).colorScheme.primary, size: 18),
                                   const SizedBox(width: 8),
                                   Text(
                                     'Live Queue',
@@ -375,10 +378,10 @@ class _ClinicScreenState extends State<ClinicScreen> {
                                         allBookings.isEmpty
                                             ? '-'
                                             : '$currentToken',
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                           fontSize: 34,
                                           fontWeight: FontWeight.bold,
-                                          color: _kPrimary,
+                                          color: Theme.of(context).colorScheme.primary,
                                         ),
                                       ),
                                       Text(
@@ -503,7 +506,7 @@ class _ClinicScreenState extends State<ClinicScreen> {
                                       decoration: BoxDecoration(
                                         color: Colors.green.shade600,
                                         borderRadius:
-                                            BorderRadius.circular(14),
+                                            BorderRadius.circular(16),
                                         boxShadow: [
                                           BoxShadow(
                                             color: Colors.green.shade600
@@ -552,7 +555,7 @@ class _ClinicScreenState extends State<ClinicScreen> {
                     SizedBox(
                       width: double.infinity,
                       height: 56,
-                      child: ElevatedButton.icon(
+                      child: MotionPress(child: ElevatedButton.icon(
                         onPressed: () {
                           final hour = DateTime.now().hour;
 
@@ -593,14 +596,14 @@ class _ClinicScreenState extends State<ClinicScreen> {
                           ),
                         ),
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: _kPrimary,
-                          foregroundColor: Colors.white,
+                          backgroundColor: AppColors.brand,
+                          foregroundColor: AppColors.ink,
                           elevation: 0,
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(16),
                           ),
                         ),
-                      ),
+                      )),
                     ),
                   ],
                 ),

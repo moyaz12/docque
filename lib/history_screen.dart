@@ -1,14 +1,39 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'app_motion.dart';
+import 'app_theme.dart';
+import 'patient_tools.dart';
+import 'token_screen.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
-const _kPrimary = Color(0xFF008B8B);
+// ---- Palette (sky blue + deep navy) ----
+const _kPrimary = AppColors.brandInk;
+const _kAccent = AppColors.brand; // CTA
+const _kBg = AppColors.canvas;
+const _kSurface = Color(0xFFFFFFFF);
+const _kTint = AppColors.tint;
+const _kText = AppColors.ink;
+const _kTextSecondary = AppColors.muted;
+const _kSuccess = Color(0xFF22A06B);
+const _kWarning = Color(0xFFF5A623);
+const _kDanger = Color(0xFFE5484D);
+// Darker shades for text on tinted chips (AA contrast).
+const _kSuccessText = Color(0xFF14724A);
+const _kWarningText = Color(0xFF8A5A00);
+const _kDangerText = Color(0xFFB3282D);
+const _kStrip = Color(0xFFEDF7FB);
+
+const _kHeaderGradient = LinearGradient(
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+  colors: [AppColors.brand, AppColors.brand],
+);
 
 class HistoryScreen extends StatefulWidget {
   final String phone;
 
   /// When true, renders as the Appointments tab inside
-  /// MainNavigationScreen: no back arrow, teal rounded-bottom header
+  /// MainNavigationScreen: no back arrow, sky-blue rounded-bottom header
   /// (matching Home/Profile), title "Appointments", and bookings split
   /// into an "Upcoming" section (status == waiting) above "History".
   /// When false (default), behaves exactly as before — a standalone
@@ -32,7 +57,17 @@ class _HistoryScreenState extends State<HistoryScreen> {
     _loadHistory();
   }
 
-  Future<void> _loadHistory() async {
+  Future<void>? _loadingTask;
+  bool _wasActive = false;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final active = TickerMode.of(context);
+    if (active && !_wasActive && !_isLoading) _loadHistory();
+    _wasActive = active;
+  }
+  Future<void> _loadHistory() => _loadingTask ??= _fetchHistory().whenComplete(() => _loadingTask = null);
+  Future<void> _fetchHistory() async {
     if (mounted) {
       setState(() {
         _isLoading = true;
@@ -42,28 +77,25 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
     try {
       final clinicsSnapshot =
-          await FirebaseFirestore.instance.collection('clinic').get();
+          await FirebaseFirestore.instance.collection('clinic').get().timeout(const Duration(seconds: 15));
 
       final allBookings = <Map<String, dynamic>>[];
 
-      for (final clinic in clinicsSnapshot.docs) {
-        final bookingsSnapshot = await FirebaseFirestore.instance
-            .collection('clinic')
-            .doc(clinic.id)
-            .collection('bookings')
-            .where('phone', isEqualTo: widget.phone)
-            .get();
-
-        for (final booking in bookingsSnapshot.docs) {
-          allBookings.add({
-            ...booking.data(),
-            'clinicName': clinic['name'] ?? 'Unknown Clinic',
-            'doctorName': clinic['doctor'] ?? '',
-            'specialty': clinic['specialty'] ?? '',
-            'clinicId': clinic.id,
-            'bookingId': booking.id,
-          });
-        }
+      // Bound concurrency to avoid one network round-trip per clinic in sequence.
+      final clinics = clinicsSnapshot.docs;
+      for (var start = 0; start < clinics.length; start += 4) {
+        final batch = clinics.skip(start).take(4);
+        final results = await Future.wait(batch.map((clinic) async {
+          final bookings = await clinic.reference.collection('bookings').where('phone', isEqualTo: widget.phone)
+            .get().timeout(const Duration(seconds: 15));
+          final data = clinic.data();
+          return bookings.docs.map((booking) => <String, dynamic>{
+            ...booking.data(), 'clinicName': data['name'] ?? 'Unknown Clinic',
+            'doctorName': data['doctor'] ?? '', 'specialty': data['specialty'] ?? '',
+            'clinicId': clinic.id, 'bookingId': booking.id,
+          }).toList();
+        }));
+        for (final rows in results) { allBookings.addAll(rows); }
       }
 
       allBookings.sort((a, b) {
@@ -95,18 +127,35 @@ class _HistoryScreenState extends State<HistoryScreen> {
     }
   }
 
+  /// Base status color — used for icons, dots and chip tints.
   Color _statusColor(String status) {
     switch (status) {
       case 'done':
-        return Colors.green;
+        return _kSuccess;
       case 'cancelled':
-        return Colors.red;
+        return _kDanger;
       case 'noshow':
-        return Colors.orange;
+        return _kWarning;
       case 'waiting':
-        return _kPrimary;
+        return Theme.of(context).colorScheme.primary;
       default:
-        return Colors.grey;
+        return _kTextSecondary;
+    }
+  }
+
+  /// Darker shade of the status color for text on a tinted chip.
+  Color _statusTextColor(String status) {
+    switch (status) {
+      case 'done':
+        return _kSuccessText;
+      case 'cancelled':
+        return _kDangerText;
+      case 'noshow':
+        return _kWarningText;
+      case 'waiting':
+        return Theme.of(context).colorScheme.primary;
+      default:
+        return _kTextSecondary;
     }
   }
 
@@ -185,9 +234,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   url,
                   loadingBuilder: (context, child, progress) {
                     if (progress == null) return child;
-                    return const Padding(
+                    return Padding(
                       padding: EdgeInsets.all(48),
-                      child: CircularProgressIndicator(),
+                      child: CircularProgressIndicator(color: Theme.of(context).colorScheme.primary),
                     );
                   },
                   errorBuilder: (context, error, stackTrace) => const Padding(
@@ -197,10 +246,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 ),
               ),
             ),
-            TextButton(
+            MotionPress(child: TextButton(
               onPressed: () => Navigator.pop(context),
+              style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.primary),
               child: const Text('Close'),
-            ),
+            )),
           ],
         ),
       ),
@@ -273,12 +323,15 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }) {
     final status = booking['status'] as String? ?? '';
     final statusColor = _statusColor(status);
+    final statusTextColor = _statusTextColor(status);
+    final india = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+    final today = '${india.year}-${india.month.toString().padLeft(2, '0')}-${india.day.toString().padLeft(2, '0')}';
 
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
       decoration: BoxDecoration(
         color: cardColor,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(20),
         boxShadow: [
           BoxShadow(
             color: shadowColor,
@@ -297,8 +350,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   width: 50,
                   height: 50,
                   decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(14),
+                    color: statusColor.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(16),
                   ),
                   child: Icon(
                     _statusIcon(status),
@@ -324,8 +377,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       const SizedBox(height: 2),
                       Text(
                         booking['doctorName'] as String? ?? '',
-                        style: const TextStyle(
-                          color: _kPrimary,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.primary,
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
                         ),
@@ -347,7 +400,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                               style: TextStyle(
                                 fontSize: 11,
                                 color: chipTextColor,
-                                fontWeight: FontWeight.w500,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
                           ),
@@ -355,17 +408,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     ],
                   ),
                 ),
+                // Tinted chip with a darker text shade of the same hue.
                 Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.1),
+                    color: statusColor.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: Text(
                     _statusText(status),
                     style: TextStyle(
-                      color: statusColor,
+                      color: statusTextColor,
                       fontWeight: FontWeight.w600,
                       fontSize: 11.5,
                     ),
@@ -422,6 +476,23 @@ class _HistoryScreenState extends State<HistoryScreen> {
               ],
             ),
           ),
+          if ((status == 'waiting' || status == 'noshow') && booking['date'] == today && booking['token'] is int)
+            ListTile(
+              leading: const Icon(Icons.directions_outlined),
+              title: Text(status == 'noshow' ? 'Request to rejoin the queue' : 'Track queue & check in'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () async {
+                await Navigator.push(context, MaterialPageRoute(builder: (_) => TokenScreen(
+                  yourToken: booking['token'] as int, clinicId: booking['clinicId'] as String,
+                  bookingId: booking['bookingId'] as String?)));
+                if (mounted) _loadHistory();
+              },
+            ),
+          if (booking['clinicId'] is String && booking['bookingId'] is String)
+            ListTile(leading: const Icon(Icons.receipt_long_outlined),
+              title: const Text('Payment details & help'), trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PaymentRecordScreen(
+                kind: 'booking', clinicId: booking['clinicId'] as String, sourceId: booking['bookingId'] as String)))),
           if (booking['prescriptionUrl'] != null)
             GestureDetector(
               onTap: () => _viewPrescription(
@@ -433,20 +504,20 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                 decoration: BoxDecoration(
-                  color: _kPrimary.withValues(alpha: 0.08),
-                  borderRadius: const BorderRadius.only(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.only(
                     bottomLeft: Radius.circular(18),
                     bottomRight: Radius.circular(18),
                   ),
                 ),
-                child: const Row(
+                child: Row(
                   children: [
-                    Icon(Icons.description, color: _kPrimary, size: 16),
+                    Icon(Icons.description, color: Theme.of(context).colorScheme.primary, size: 16),
                     SizedBox(width: 8),
                     Text(
                       'View Prescription',
                       style: TextStyle(
-                        color: _kPrimary,
+                        color: Theme.of(context).colorScheme.primary,
                         fontWeight: FontWeight.w600,
                         fontSize: 13,
                       ),
@@ -471,13 +542,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
     required Color shadowColor,
   }) {
     if (_isLoading) {
-      return const Center(child: CircularProgressIndicator(color: _kPrimary));
+      return Center(child: CircularProgressIndicator(color: Theme.of(context).colorScheme.primary));
     }
 
     if (_loadFailed && _bookings.isEmpty) {
       return Center(
         child: Padding(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.all(20),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -499,14 +570,24 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 20),
-              ElevatedButton(
+              // Sky-blue action with dark text.
+              MotionPress(child: ElevatedButton(
                 onPressed: _loadHistory,
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: _kPrimary,
-                  foregroundColor: Colors.white,
+                  backgroundColor: _kAccent,
+                  foregroundColor: _kText,
+                  elevation: 0,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 28, vertical: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
                 ),
-                child: const Text('Retry'),
-              ),
+                child: const Text(
+                  'Retry',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+              )),
             ],
           ),
         ),
@@ -549,7 +630,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
     return RefreshIndicator(
       onRefresh: _loadHistory,
-      color: _kPrimary,
+      color: Theme.of(context).colorScheme.primary,
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(20),
@@ -569,7 +650,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 _summaryCard(
                   '$completed',
                   'Completed',
-                  Colors.green,
+                  _kSuccessText,
                   cardColor,
                   shadowColor,
                   subTextColor,
@@ -578,7 +659,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 _summaryCard(
                   '$cancelled',
                   'Cancelled',
-                  Colors.red,
+                  _kDangerText,
                   cardColor,
                   shadowColor,
                   subTextColor,
@@ -645,20 +726,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final scaffoldBg =
-        isDark ? theme.scaffoldBackgroundColor : const Color(0xFFF4F6FA);
-    final cardColor = theme.cardColor;
-    final textColor = theme.colorScheme.onSurface;
-    final subTextColor = isDark ? Colors.grey.shade400 : Colors.grey.shade600;
+    final scaffoldBg = isDark ? theme.scaffoldBackgroundColor : _kBg;
+    final cardColor = isDark ? theme.cardColor : _kSurface;
+    final textColor = isDark ? theme.colorScheme.onSurface : _kText;
+    final subTextColor = isDark ? Colors.grey.shade400 : _kTextSecondary;
     final placeholderColor =
-        isDark ? Colors.grey.shade600 : Colors.grey.shade400;
-    final chipBg = isDark ? Colors.grey.shade800 : Colors.grey.shade100;
-    final chipTextColor = isDark ? Colors.grey.shade300 : Colors.grey.shade700;
-    final stripBg =
-        isDark ? theme.scaffoldBackgroundColor : Colors.grey.shade50;
+        isDark ? Colors.grey.shade600 : _kTextSecondary.withValues(alpha: 0.6);
+    final chipBg = isDark ? Colors.grey.shade800 : _kTint;
+    final chipTextColor = isDark ? Colors.grey.shade300 : _kPrimary;
+    final stripBg = isDark ? theme.scaffoldBackgroundColor : _kStrip;
     final shadowColor = isDark
         ? Colors.black.withValues(alpha: 0.4)
-        : Colors.black.withValues(alpha: 0.05);
+        : _kPrimary.withValues(alpha: 0.04);
 
     final content = _buildBody(
       cardColor: cardColor,
@@ -681,16 +760,16 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 width: double.infinity,
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
                 decoration: const BoxDecoration(
-                  color: _kPrimary,
+                  gradient: _kHeaderGradient,
                   borderRadius: BorderRadius.only(
-                    bottomLeft: Radius.circular(28),
-                    bottomRight: Radius.circular(28),
+                    bottomLeft: Radius.circular(24),
+                    bottomRight: Radius.circular(24),
                   ),
                 ),
                 child: const Text(
                   'Appointments',
                   style: TextStyle(
-                    color: Colors.white,
+                    color: AppColors.ink,
                     fontSize: 20,
                     fontWeight: FontWeight.bold,
                   ),
@@ -712,10 +791,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
               width: double.infinity,
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
               decoration: const BoxDecoration(
-                color: _kPrimary,
+                gradient: _kHeaderGradient,
                 borderRadius: BorderRadius.only(
-                  bottomLeft: Radius.circular(28),
-                  bottomRight: Radius.circular(28),
+                  bottomLeft: Radius.circular(24),
+                  bottomRight: Radius.circular(24),
                 ),
               ),
               child: Row(
@@ -726,17 +805,17 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
                         color: Colors.white.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(16),
                       ),
                       child: const Icon(Icons.arrow_back,
-                          color: Colors.white, size: 22),
+                          color: AppColors.ink, size: 22),
                     ),
                   ),
                   const SizedBox(width: 14),
                   const Text(
                     'Appointment History',
                     style: TextStyle(
-                      color: Colors.white,
+                      color: AppColors.ink,
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
                     ),
