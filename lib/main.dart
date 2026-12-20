@@ -24,6 +24,7 @@ import 'doctor_session.dart';
 import 'consultation_notifications.dart';
 import 'session_preferences.dart';
 import 'patient_email_login.dart';
+import 'review_demo_screen.dart';
 import 'app_route_observer.dart';
 
 // ---- Dark mode ----
@@ -304,6 +305,17 @@ class _SplashScreenState extends State<SplashScreen> {
     final phone = authPhone != null && RegExp(r'^\+91[0-9]{10}$').hasMatch(authPhone) ? authPhone.substring(3) : null;
 
     if (!mounted) return;
+
+    if (firebaseUser != null &&
+        firebaseUser.phoneNumber == null &&
+        firebaseUser.providerData.any((provider) => provider.providerId == 'password')) {
+      await clearPatientPreferences(prefs);
+      if (!mounted) return;
+      Navigator.pushReplacement(context, MaterialPageRoute(
+        builder: (_) => const ReviewDemoScreen(),
+      ));
+      return;
+    }
 
     if (firebaseUser != null && phone != null) {
       if (savedPhone != phone) await clearPatientPreferences(prefs);

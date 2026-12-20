@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'main_navigation_screen.dart';
 import 'session_preferences.dart';
+import 'review_demo_screen.dart';
 
 /// Firebase authenticates provisioned accounts, including the App Review patient.
 class PatientEmailLogin extends StatefulWidget {
@@ -28,6 +29,16 @@ class _PatientEmailLoginState extends State<PatientEmailLogin> {
       final auth = FirebaseAuth.instance;
       final result = await auth.signInWithEmailAndPassword(email: _email.text.trim(), password: _password.text);
       final phone = result.user?.phoneNumber;
+      if (phone == null &&
+          result.user!.providerData.any((provider) => provider.providerId == 'password')) {
+        final prefs = await SharedPreferences.getInstance();
+        await clearPatientPreferences(prefs);
+        if (!mounted) return;
+        Navigator.pushAndRemoveUntil(context, MaterialPageRoute(
+          builder: (_) => const ReviewDemoScreen(),
+        ), (_) => false);
+        return;
+      }
       if (phone == null || !RegExp(r'^\+91[0-9]{10}$').hasMatch(phone)) {
         await auth.signOut();
         if (mounted) setState(() => _error = 'This account needs a linked Indian phone number. Contact DocQue support, or use phone sign-in.');
