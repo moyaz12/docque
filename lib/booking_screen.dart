@@ -20,6 +20,8 @@ class BookingScreen extends StatefulWidget {
   final String specialty;
   final int consultationFee; // informational — paid at clinic
   final int bookingFee; // charged online
+  final bool reviewMode;
+  final ValueChanged<String>? onReviewBooked;
 
   const BookingScreen({
     super.key,
@@ -30,6 +32,8 @@ class BookingScreen extends StatefulWidget {
     this.specialty = '',
     this.consultationFee = 0,
     this.bookingFee = 19,
+    this.reviewMode = false,
+    this.onReviewBooked,
   });
 
   @override
@@ -46,7 +50,7 @@ class _BookingScreenState extends State<BookingScreen> {
   @override
   void initState() {
     super.initState();
-    _prefillName();
+    if (!widget.reviewMode) _prefillName();
   }
 
   Future<void> _prefillName() async {
@@ -105,6 +109,28 @@ class _BookingScreenState extends State<BookingScreen> {
     final name = _nameController.text.trim();
     if (name.length < 2 || name.length > 100) {
       _showError('Please enter a patient name between 2 and 100 characters.');
+      return;
+    }
+    if (widget.reviewMode) {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (_) => BookingSummarySheet(
+          clinicName: widget.clinicName,
+          doctorName: widget.doctorName,
+          specialty: widget.specialty,
+          patientName: name,
+          consultationFee: widget.consultationFee,
+          bookingFee: widget.bookingFee,
+          onConfirm: (_) async {
+            if (!mounted) return;
+            widget.onReviewBooked?.call(name);
+            Navigator.of(context).pop();
+            Navigator.of(context).popUntil((route) => route.isFirst);
+          },
+        ),
+      );
       return;
     }
     setState(() => _isLoading = true);
@@ -290,7 +316,7 @@ class _BookingScreenState extends State<BookingScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     // Waiting patients
-                    StreamBuilder<QuerySnapshot>(
+                    if (!widget.reviewMode) StreamBuilder<QuerySnapshot>(
                       stream: FirebaseFirestore.instance
                           .collection('clinic')
                           .doc(widget.clinicId)

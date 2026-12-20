@@ -31,6 +31,7 @@ const _kHeaderGradient = LinearGradient(
 
 class HistoryScreen extends StatefulWidget {
   final String phone;
+  final List<Map<String, dynamic>>? reviewBookings;
 
   /// When true, renders as the Appointments tab inside
   /// MainNavigationScreen: no back arrow, sky-blue rounded-bottom header
@@ -40,7 +41,7 @@ class HistoryScreen extends StatefulWidget {
   /// pushed "Appointment History" screen.
   final bool embedded;
 
-  const HistoryScreen({super.key, required this.phone, this.embedded = false});
+  const HistoryScreen({super.key, required this.phone, this.embedded = false, this.reviewBookings});
 
   @override
   State<HistoryScreen> createState() => _HistoryScreenState();
@@ -67,7 +68,25 @@ class _HistoryScreenState extends State<HistoryScreen> {
     _wasActive = active;
   }
   Future<void> _loadHistory() => _loadingTask ??= _fetchHistory().whenComplete(() => _loadingTask = null);
+  @override
+  void didUpdateWidget(covariant HistoryScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.reviewBookings != null && oldWidget.reviewBookings != widget.reviewBookings) {
+      _bookings = List.of(widget.reviewBookings!);
+      _isLoading = false;
+      _loadFailed = false;
+    }
+  }
+
   Future<void> _fetchHistory() async {
+    if (widget.reviewBookings != null) {
+      if (mounted) setState(() {
+        _bookings = List.of(widget.reviewBookings!);
+        _isLoading = false;
+        _loadFailed = false;
+      });
+      return;
+    }
     if (mounted) {
       setState(() {
         _isLoading = true;
@@ -476,7 +495,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               ],
             ),
           ),
-          if ((status == 'waiting' || status == 'noshow') && booking['date'] == today && booking['token'] is int)
+          if (widget.reviewBookings == null && (status == 'waiting' || status == 'noshow') && booking['date'] == today && booking['token'] is int)
             ListTile(
               leading: const Icon(Icons.directions_outlined),
               title: Text(status == 'noshow' ? 'Request to rejoin the queue' : 'Track queue & check in'),
@@ -488,7 +507,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 if (mounted) _loadHistory();
               },
             ),
-          if (booking['clinicId'] is String && booking['bookingId'] is String)
+          if (widget.reviewBookings == null && booking['clinicId'] is String && booking['bookingId'] is String)
             ListTile(leading: const Icon(Icons.receipt_long_outlined),
               title: const Text('Payment details & help'), trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PaymentRecordScreen(

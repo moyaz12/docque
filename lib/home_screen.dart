@@ -60,11 +60,33 @@ String _fmtHour(int h) {
   return '$h12:00 $suffix';
 }
 
+// A common view model for public clinic documents and local review fixtures.
+class _ClinicPreview {
+  final String id;
+  final Map<String, dynamic> _data;
+  const _ClinicPreview(this.id, this._data);
+  dynamic operator [](String key) => _data[key];
+  Map<String, dynamic> data() => _data;
+}
+
+const _reviewClinics = <_ClinicPreview>[
+  _ClinicPreview('review-clinic', {
+    'name': 'Sample Clinic', 'doctor': 'Dr. Alex Demo',
+    'specialty': 'General Physician', 'location': 'Sample location',
+    'timing': '9:00 AM – 6:00 PM', 'openHour': 0, 'closeHour': 24,
+    'consultationFee': 500, 'bookingFee': 19, 'queueCount': 3, 'nowServing': 2,
+  }),
+];
+
 class HomeScreen extends StatefulWidget {
   final String phone;
   final VoidCallback? onProfileTap;
 
-  const HomeScreen({super.key, required this.phone, this.onProfileTap});
+  final bool reviewMode;
+  final VoidCallback? onReviewChat;
+  final ValueChanged<String>? onReviewBooked;
+  const HomeScreen({super.key, required this.phone, this.onProfileTap,
+    this.reviewMode = false, this.onReviewChat, this.onReviewBooked});
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -74,7 +96,11 @@ class _HomeScreenState extends State<HomeScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
   String _activeFilter = 'All';
-  late final Stream<QuerySnapshot<Map<String, dynamic>>> _clinics = FirebaseFirestore.instance.collection('clinic').where('active', isEqualTo: true).snapshots();
+  late final Stream<List<_ClinicPreview>> _clinics = widget.reviewMode
+      ? Stream.value(_reviewClinics)
+      : FirebaseFirestore.instance.collection('clinic').where('active', isEqualTo: true)
+          .snapshots().map((snapshot) => snapshot.docs
+              .map((doc) => _ClinicPreview(doc.id, doc.data())).toList());
 
   String _getGreeting() {
     final hour = DateTime.now().hour;
@@ -163,7 +189,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ),
                         const Spacer(),
-                        const NotificationInboxButton(),
+                        if (!widget.reviewMode) const NotificationInboxButton(),
                         GestureDetector(
                           onTap: _handleProfileTap,
                           child: SizedBox(
@@ -256,7 +282,11 @@ class _HomeScreenState extends State<HomeScreen> {
               )),
             ),
 
-            const SliverToBoxAdapter(child: CurrentAppointmentCard()),
+            if (widget.reviewMode) const SliverToBoxAdapter(
+              child: Padding(padding: EdgeInsets.fromLTRB(20, 12, 20, 0),
+                child: Text('Review mode · sample data · no payments')),
+            ),
+            if (!widget.reviewMode) const SliverToBoxAdapter(child: CurrentAppointmentCard()),
             SliverToBoxAdapter(child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
               child: Material(color: Theme.of(context).colorScheme.surface,
@@ -266,7 +296,13 @@ class _HomeScreenState extends State<HomeScreen> {
                   title: const Text('Consult a doctor online', style: TextStyle(fontWeight: FontWeight.w700)),
                   subtitle: const Text('Private text chat · pay after acceptance'),
                   trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ConsultationHub())),
+                  onTap: () {
+                    if (widget.reviewMode) {
+                      widget.onReviewChat?.call();
+                      return;
+                    }
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => const ConsultationHub()));
+                  },
                 )),
             )),
             // ---- Specialty quick filters ----
@@ -347,7 +383,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
 
             // ---- Clinic list ----
-            StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+            StreamBuilder<List<_ClinicPreview>>(
               stream: _clinics,
               builder: (context, snapshot) {
                 if (snapshot.hasError) {
@@ -391,7 +427,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   );
                 }
 
-                final allClinics = snapshot.data!.docs;
+                final allClinics = snapshot.data!;
                 final query = _searchQuery.trim().toLowerCase();
                 final activeKeywords = _kSpecialtyKeywords[_activeFilter];
 
@@ -514,6 +550,8 @@ class _HomeScreenState extends State<HomeScreen> {
                               MaterialPageRoute(
                                 builder: (_) => ClinicScreen(
                                   phone: widget.phone,
+                                  reviewMode: widget.reviewMode,
+                                  onReviewBooked: widget.onReviewBooked,
                                   clinicName: clinic['name'] ?? '',
                                   doctorName: clinic['doctor'] ?? '',
                                   specialty: clinic['specialty'] ?? '',

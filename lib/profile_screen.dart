@@ -39,11 +39,13 @@ class ProfileScreen extends StatefulWidget {
   /// the Profile tab). When false (default), it behaves as a standalone
   /// pushed screen with a back arrow.
   final bool embedded;
+  final bool reviewMode;
 
   const ProfileScreen({
     super.key,
     required this.phone,
     this.embedded = false,
+    this.reviewMode = false,
   });
 
   @override
@@ -60,6 +62,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _loadName() async {
+    if (widget.reviewMode) {
+      setState(() => _name = 'Review Patient');
+      return;
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       if (!mounted) return;
@@ -99,8 +105,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 return;
               }
               try {
-                final prefs = await SharedPreferences.getInstance();
-                await prefs.setString('myName', newName);
+                if (!widget.reviewMode) {
+                  final prefs = await SharedPreferences.getInstance();
+                  await prefs.setString('myName', newName);
+                }
                 if (!mounted) return;
                 setState(() => _name = newName);
                 if (!context.mounted) return;
@@ -123,7 +131,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
     ).whenComplete(controller.dispose);
   }
 
+  void _reviewUnavailable() {
+    showDialog<void>(context: context, builder: (context) => AlertDialog(
+      title: const Text('Review mode'),
+      content: const Text('This action is unavailable for the sample account.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+    ));
+  }
+
   void _requestDeletion() {
+    if (widget.reviewMode) { _reviewUnavailable(); return; }
     const email = 'queuedoc.app@gmail.com';
     showDialog(
       context: context,
@@ -184,7 +201,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           MotionPress(child: ElevatedButton(
             onPressed: () async {
               try {
-                await ConsultationNotifications.unregister(Firebase.app());
+                if (!widget.reviewMode) await ConsultationNotifications.unregister(Firebase.app());
                 await FirebaseAuth.instance.signOut();
                 final prefs = await SharedPreferences.getInstance();
                 await clearPatientPreferences(prefs);
@@ -218,6 +235,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   void _openStaffLogin() {
+    if (widget.reviewMode) { _reviewUnavailable(); return; }
     Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const StaffLoginScreen()),
@@ -301,7 +319,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             title: const Text('Doctor sign-in'),
             subtitle: const Text('Manage your online consultations'),
             trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DoctorChatLogin())),
+            onTap: widget.reviewMode ? _reviewUnavailable : () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DoctorChatLogin())),
           )),
           const SizedBox(height: 16),
           // ---- Account Details ----

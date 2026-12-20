@@ -21,6 +21,8 @@ class ClinicScreen extends StatefulWidget {
   final int closeHour;
   final int consultationFee;
   final int bookingFee;
+  final bool reviewMode;
+  final ValueChanged<String>? onReviewBooked;
 
   const ClinicScreen({
     super.key,
@@ -35,6 +37,8 @@ class ClinicScreen extends StatefulWidget {
     this.closeHour = 18,
     this.consultationFee = 0,
     this.bookingFee = 19,
+    this.reviewMode = false,
+    this.onReviewBooked,
   });
 
   @override
@@ -281,8 +285,11 @@ class _ClinicScreenState extends State<ClinicScreen> {
                         ),
                       ),
 
+                    // Review uses fictional data and never queries patient queues.
+                    if (widget.reviewMode)
+                      const ListTile(title: Text('Live Queue'), subtitle: Text('Sample queue · 3 waiting')),
                     // Live queue status
-                    StreamBuilder<QuerySnapshot>(
+                    if (!widget.reviewMode) StreamBuilder<QuerySnapshot>(
                       stream: FirebaseFirestore.instance
                           .collection('clinic')
                           .doc(widget.clinicId)
@@ -449,7 +456,7 @@ class _ClinicScreenState extends State<ClinicScreen> {
                     const SizedBox(height: 16),
 
                     // Your bookings today (family phone can have several)
-                    StreamBuilder<QuerySnapshot>(
+                    if (!widget.reviewMode) StreamBuilder<QuerySnapshot>(
                       stream: FirebaseFirestore.instance
                           .collection('clinic')
                           .doc(widget.clinicId)
@@ -577,6 +584,8 @@ class _ClinicScreenState extends State<ClinicScreen> {
                             MaterialPageRoute(
                               builder: (_) => BookingScreen(
                                 phone: widget.phone,
+                                reviewMode: widget.reviewMode,
+                                onReviewBooked: widget.onReviewBooked,
                                 clinicId: widget.clinicId,
                                 clinicName: widget.clinicName,
                                 doctorName: widget.doctorName,
