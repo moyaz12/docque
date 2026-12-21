@@ -1,3 +1,4 @@
+import 'app_check_setup.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -16,6 +17,7 @@ class DoctorSession {
     FirebaseApp app;
     try { app = Firebase.app('doctorChat'); }
     catch (_) { app = await Firebase.initializeApp(name: 'doctorChat', options: DefaultFirebaseOptions.currentPlatform); }
+    await configureAppCheck(app);
     final prefs = await SharedPreferences.getInstance();
     keepSignedIn = prefs.getBool('doctorKeepSignedIn') ?? false;
     final auth = FirebaseAuth.instanceFor(app: app);

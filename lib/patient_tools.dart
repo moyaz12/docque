@@ -8,7 +8,6 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'app_layout.dart';
-import 'app_theme.dart';
 import 'token_screen.dart';
 import 'history_screen.dart';
 
@@ -67,7 +66,7 @@ class _CurrentAppointmentCardState extends State<CurrentAppointmentCard> with Wi
   @override
   void didChangeDependencies() {
     super.didChangeDependencies(); timer?.cancel();
-    if (TickerMode.of(context) && foreground) {
+    if (TickerMode.valuesOf(context).enabled && foreground) {
       if (!started) { started = true; Future.microtask(refresh); }
       else Future.microtask(refresh);
       timer = Timer.periodic(const Duration(seconds: 30), (_) => refresh());
@@ -77,12 +76,12 @@ class _CurrentAppointmentCardState extends State<CurrentAppointmentCard> with Wi
   void didChangeAppLifecycleState(AppLifecycleState state) {
     foreground = state == AppLifecycleState.resumed;
     timer?.cancel();
-    if (foreground && mounted && TickerMode.of(context)) {
+    if (foreground && mounted && TickerMode.valuesOf(context).enabled) {
       refresh(); timer = Timer.periodic(const Duration(seconds: 30), (_) => refresh());
     }
   }
   Future<void> refresh() async {
-    if (!mounted || busy || !foreground || !TickerMode.of(context) || FirebaseAuth.instance.currentUser == null) return;
+    if (!mounted || busy || !foreground || !TickerMode.valuesOf(context).enabled || FirebaseAuth.instance.currentUser == null) return;
     final revision = accountRevision;
     setState(() => busy = true);
     try {

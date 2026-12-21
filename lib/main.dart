@@ -1,3 +1,4 @@
+import 'app_check_setup.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
@@ -174,6 +175,7 @@ void main() async {
     options: DefaultFirebaseOptions.currentPlatform,
   );
 
+  await configureAppCheck(Firebase.app());
   FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
 
   await SystemChrome.setPreferredOrientations([

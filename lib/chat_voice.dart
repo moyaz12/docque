@@ -12,40 +12,79 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 import 'app_route_observer.dart';
+import 'app_theme.dart';
 
 const _maxVoiceBytes = 4 * 1024 * 1024;
 
-class VoiceNoteButton extends StatelessWidget {
+enum _Hold { recording, cancelled, released }
+
+class VoiceNoteButton extends StatefulWidget {
   final FirebaseApp app;
   final String consultationId;
   final bool enabled;
+  const VoiceNoteButton({super.key,required this.app,required this.consultationId,required this.enabled});
+  @override
+  State<VoiceNoteButton> createState() => _VoiceNoteButtonState();
+}
 
-  const VoiceNoteButton({
-    super.key,
-    required this.app,
-    required this.consultationId,
-    required this.enabled,
-  });
+class _VoiceNoteButtonState extends State<VoiceNoteButton> {
+  final _overlay = OverlayPortalController();
+  final _hold = ValueNotifier<_Hold>(_Hold.released);
+  bool _manual = false;
+  void _show(bool manual) {
+    if (_overlay.isShowing || !widget.enabled) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    _manual = manual;
+    _hold.value = manual ? _Hold.released : _Hold.recording;
+    _overlay.show();
+    setState(() {});
+  }
+  void _close() {
+    if (!mounted) return;
+    _overlay.hide();
+    setState(() {});
+  }
+  void _finish(_Hold result) {
+    if (_hold.value == _Hold.recording) _hold.value = result;
+  }
+  @override
+  void dispose() { _hold.dispose(); super.dispose(); }
 
   @override
-  Widget build(BuildContext context) => IconButton(
-    tooltip: 'Record voice note',
-    icon: const Icon(Icons.mic_none_rounded),
-    onPressed: enabled ? () => showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      isDismissible: false,
-      enableDrag: false,
-      showDragHandle: true,
-      builder: (_) => _VoiceRecorder(app: app, consultationId: consultationId),
-    ) : null,
+  Widget build(BuildContext context) => OverlayPortal(
+    controller: _overlay,
+    overlayChildBuilder: (context) => Positioned.fill(child: Stack(children: [
+      const ModalBarrier(dismissible: false, color: Colors.black38),
+      Align(alignment: Alignment.bottomCenter,child: Material(
+        color: Theme.of(context).colorScheme.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        child: _VoiceRecorder(app:widget.app,consultationId:widget.consultationId,
+          hold:_manual ? null : _hold,close:_close),
+      )),
+    ])),
+    child: PopScope(canPop: !_overlay.isShowing, child: GestureDetector(
+      onLongPressStart: widget.enabled ? (_) => _show(false) : null,
+      onLongPressMoveUpdate: (details) {
+        if (details.offsetFromOrigin.dx < -72) _finish(_Hold.cancelled);
+      },
+      onLongPressEnd: (_) => _finish(_Hold.released),
+      onLongPressCancel: () => _finish(_Hold.cancelled),
+      child: IconButton.filled(
+        style:IconButton.styleFrom(backgroundColor:AppColors.brand,foregroundColor:AppColors.ink,minimumSize:const Size.square(48)),
+        tooltip: 'Hold to record or tap for voice controls',
+        icon: const Icon(Icons.mic_rounded),
+        onPressed: widget.enabled ? () => _show(true) : null,
+      ),
+    )),
   );
 }
 
 class _VoiceRecorder extends StatefulWidget {
   final FirebaseApp app;
   final String consultationId;
-  const _VoiceRecorder({required this.app, required this.consultationId});
+  final ValueNotifier<_Hold>? hold;
+  final VoidCallback close;
+  const _VoiceRecorder({required this.app, required this.consultationId, required this.hold,required this.close});
 
   @override
   State<_VoiceRecorder> createState() => _VoiceRecorderState();
@@ -54,6 +93,8 @@ class _VoiceRecorder extends StatefulWidget {
 class _VoiceRecorderState extends State<_VoiceRecorder> with WidgetsBindingObserver {
   final _recorder = AudioRecorder();
   final _clock = Stopwatch();
+  final _levels=<int>[];
+  StreamSubscription<Amplitude>? _amplitude;
   Directory? _directory;
   Timer? _timer;
   String? _path;
@@ -70,9 +111,29 @@ class _VoiceRecorderState extends State<_VoiceRecorder> with WidgetsBindingObser
     super.initState();
     _uid = FirebaseAuth.instanceFor(app: widget.app).currentUser?.uid;
     WidgetsBinding.instance.addObserver(this);
+    widget.hold?.addListener(_held);
+    if(widget.hold!=null) WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (widget.hold!.value == _Hold.recording) { _start(); } else { widget.close(); }
+    });
+  }
+
+  bool _firstHold = true;
+  void _held() {
+    if(!mounted || _busy || !_firstHold) return;
+    if(widget.hold?.value == _Hold.cancelled) {
+      _firstHold=false;
+      _timer?.cancel();
+      if(_recording) unawaited(_recorder.cancel().catchError((_) {}));
+      widget.close();
+    } else if(widget.hold?.value == _Hold.released) {
+      _firstHold=false;
+      if(_recording) unawaited(_stop());
+    }
   }
 
   Future<void> _start() async {
+    if(widget.hold == null || widget.hold!.value != _Hold.recording) _firstHold=false;
     setState(() { _busy = true; _error = null; });
     try {
       await _VoiceNotePlayerState.pauseActive();
@@ -80,20 +141,30 @@ class _VoiceRecorderState extends State<_VoiceRecorder> with WidgetsBindingObser
         if (mounted) setState(() => _error = 'Allow microphone access to record a voice note.');
         return;
       }
+      if(!mounted || (_firstHold && widget.hold?.value != _Hold.recording)) return;
       final cache = await getTemporaryDirectory();
       _directory ??= await cache.createTemp('docque-recording-');
-      if (!mounted) return;
+      if (!mounted || (_firstHold && widget.hold?.value != _Hold.recording)) return;
       await _recorder.start(
         const RecordConfig(encoder: AudioEncoder.aacLc, bitRate: 64000, sampleRate: 44100, numChannels: 1),
         path: '${_directory!.path}/note.m4a',
       );
       if (!mounted) return;
-      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused ||
+      if ((_firstHold && widget.hold?.value != _Hold.recording) ||
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused ||
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.hidden) {
         await _recorder.stop();
         return;
       }
       _clock..reset()..start();
+      _levels.clear();
+      try {
+        _amplitude=_recorder.onAmplitudeChanged(const Duration(milliseconds:200)).listen((a){
+          if(_clock.isRunning&&a.current.isFinite&&_levels.length<300){
+            _levels.add(((a.current+60)*100/60).clamp(0,100).round());
+          }
+        },onError:(Object _){});
+      } catch (_) { /* A recorder without level data still supports audio. */ }
       setState(() => _recording = true);
       _timer = Timer.periodic(const Duration(milliseconds: 250), (_) {
         if (!mounted || !_recording) return;
@@ -103,7 +174,10 @@ class _VoiceRecorderState extends State<_VoiceRecorder> with WidgetsBindingObser
     } catch (_) {
       if (mounted) setState(() => _error = 'Could not start the microphone. Try again.');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() => _busy = false);
+        _held();
+      }
     }
   }
 
@@ -111,6 +185,7 @@ class _VoiceRecorderState extends State<_VoiceRecorder> with WidgetsBindingObser
     if (!_recording || _busy) return;
     _timer?.cancel();
     _clock.stop();
+    _amplitude?.cancel();
     setState(() { _recording = false; _busy = true; });
     try {
       final path = await _recorder.stop();
@@ -169,9 +244,9 @@ class _VoiceRecorderState extends State<_VoiceRecorder> with WidgetsBindingObser
       if (mounted) setState(() => _progress = null);
       await FirebaseFunctions.instanceFor(app: widget.app, region: 'asia-south1')
           .httpsCallable('sendConsultationMessage')
-          .call({'consultationId': widget.consultationId, 'messageId': _messageId, 'voicePath': object.fullPath})
+          .call({'consultationId': widget.consultationId, 'messageId': _messageId, 'voicePath': object.fullPath,if(_levels.isNotEmpty)'voiceLevels':_levels})
           .timeout(const Duration(seconds: 25));
-      if (mounted) Navigator.pop(context);
+      if (mounted) widget.close();
     } catch (_) {
       if (mounted) setState(() => _error = 'Could not confirm delivery. Retry this same note or check the chat.');
     } finally {
@@ -184,6 +259,8 @@ class _VoiceRecorderState extends State<_VoiceRecorder> with WidgetsBindingObser
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
+    _amplitude?.cancel();
+    widget.hold?.removeListener(_held);
     final directory = _directory;
     unawaited(_recorder.dispose().whenComplete(() async {
       if (directory != null && await directory.exists()) await directory.delete(recursive: true);
@@ -196,17 +273,20 @@ class _VoiceRecorderState extends State<_VoiceRecorder> with WidgetsBindingObser
     final path = _path;
     final seconds = _clock.elapsed.inSeconds.clamp(0, 60).toInt();
     return PopScope(
-      canPop: !_busy && !_recording,
+      canPop: false,
+      onPopInvokedWithResult: (popped, _) { if (!popped && !_busy && !_recording) widget.close(); },
       child: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (_firstHold && widget.hold != null)
+              const Text('← Slide left to cancel · Release to review'),
             Text('Voice note', style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 8),
             if (path == null)
               Text(_recording ? 'Recording · ${_time(Duration(seconds: seconds))} / 1:00' : 'Record up to one minute. Listen before you send.'),
             if (path != null)
-              VoiceNotePlayer(key: ValueKey(path), loadPath: () async => path),
+              VoiceNotePlayer(key: ValueKey(path),levels:List.of(_levels), loadPath: () async => path),
             if (_error != null) Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(_error!)),
             if (_busy) Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: LinearProgressIndicator(value: _progress)),
             if (path == null)
@@ -218,7 +298,7 @@ class _VoiceRecorderState extends State<_VoiceRecorder> with WidgetsBindingObser
             else
               FilledButton.icon(onPressed: _busy ? null : _send, icon: const Icon(Icons.send_rounded), label: Text(_attempted ? 'Retry same note' : 'Send voice note')),
             TextButton(
-              onPressed: _busy || _recording ? null : () => Navigator.pop(context),
+              onPressed: _busy || _recording ? null : widget.close,
               child: Text(path == null ? 'Close' : _attempted ? 'Back to chat' : 'Discard recording'),
             ),
           ]),
@@ -234,10 +314,11 @@ String _time(Duration duration) =>
 class VoiceNotePlayer extends StatefulWidget {
   final Future<String> Function() loadPath;
   final bool temporary;
-  const VoiceNotePlayer({super.key, required this.loadPath, this.temporary = false});
+  final List<int> levels;
+  const VoiceNotePlayer({super.key, required this.loadPath, this.levels=const [],this.temporary = false});
 
-  factory VoiceNotePlayer.private({Key? key, required FirebaseApp app, required String path}) {
-    return VoiceNotePlayer(key: key, temporary: true, loadPath: () async {
+  factory VoiceNotePlayer.private({Key? key, required FirebaseApp app, required String path,List<int> levels=const []}) {
+    return VoiceNotePlayer(key: key, levels:levels,temporary: true, loadPath: () async {
       final data = await FirebaseStorage.instanceFor(app: app).ref(path)
           .getData(_maxVoiceBytes).timeout(const Duration(seconds: 25));
       if (data == null || data.isEmpty) throw StateError('Voice note unavailable');
@@ -380,9 +461,11 @@ class _VoiceNotePlayerState extends State<VoiceNotePlayer> with WidgetsBindingOb
               final fraction = total.inMilliseconds == 0 ? 0.0 : (elapsed.inMilliseconds / total.inMilliseconds).clamp(0.0, 1.0).toDouble();
               return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(_failed ? 'Tap to retry' : 'Voice note', style: const TextStyle(fontSize: 13)),
-                SizedBox(height: 25, child: SliderTheme(
+                SizedBox(height: 44, child: Stack(alignment:Alignment.center,children:[
+                  if(widget.levels.isNotEmpty) Positioned.fill(child:Padding(padding:const EdgeInsets.symmetric(horizontal:8),child:CustomPaint(painter:_Levels(widget.levels,fraction,DefaultTextStyle.of(context).style.color??Theme.of(context).colorScheme.onSurface)))),
+                  SliderTheme(
                   data: SliderTheme.of(context).copyWith(
-                    trackHeight: 3, thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+                    trackHeight: widget.levels.isEmpty?3:0, thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
                   ),
                   child: Slider(
                     value: fraction,
@@ -393,13 +476,41 @@ class _VoiceNotePlayerState extends State<VoiceNotePlayer> with WidgetsBindingOb
                       }));
                     },
                   ),
-                )),
+                )])),
                 if (total > Duration.zero) Text('${_time(elapsed)} / ${_time(total)}', style: const TextStyle(fontSize: 11)),
               ]);
             },
           )),
+          if(_player.duration!=null)TextButton(
+            style:TextButton.styleFrom(minimumSize:const Size(48,48),padding:EdgeInsets.zero,foregroundColor:DefaultTextStyle.of(context).style.color),
+            onPressed:()async{
+              try{await _player.setSpeed(_player.speed==1?1.5:_player.speed==1.5?2:1);
+              if(mounted)setState((){});}catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Speed unavailable')));}
+            },child:Text('${_player.speed.toString().replaceFirst(RegExp(r"\.0$"),"")}×')),
         ]);
       },
     ),
   );
+}
+
+class _Levels extends CustomPainter {
+  final List<int> levels;
+  final double progress;
+  final Color color;
+  _Levels(this.levels,this.progress,this.color);
+  @override
+  void paint(Canvas canvas,Size size){
+    final count=(size.width/4).floor().clamp(1,levels.length);
+    final pen=Paint()..strokeCap=StrokeCap.round..strokeWidth=2.5;
+    for(var i=0;i<count;i++){
+      final begin=i*levels.length~/count,end=(i+1)*levels.length~/count;
+      var peak=0;
+      for(var j=begin;j<end;j++){if(levels[j]>peak)peak=levels[j];}
+      final x=(i+.5)*size.width/count,h=2+peak.clamp(0,100)*.12;
+      pen.color=color.withValues(alpha:i/count<progress?1:.42);
+      canvas.drawLine(Offset(x,size.height/2-h),Offset(x,size.height/2+h),pen);
+    }
+  }
+  @override
+  bool shouldRepaint(_Levels old)=>old.progress!=progress||old.levels!=levels||old.color!=color;
 }

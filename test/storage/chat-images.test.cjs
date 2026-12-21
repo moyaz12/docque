@@ -84,3 +84,21 @@ test('voice uploads follow the same draft and participant privacy as photos', as
  await assertFails(from('patient').put(audio,{contentType:'audio/mp4'}));
  await assertFails(from('patient').delete());
 });
+
+test('PDF reports are private drafts until posted and cannot be overwritten',async()=>{
+ await seed();
+ const path='consultationReports/chat1/patient/report1';
+ const file=uid=>env.authenticatedContext(uid).storage().ref(path);
+ const pdf=new TextEncoder().encode('%PDF-1.4\nfixture\n%%EOF');
+ const meta={contentType:'application/pdf'};
+ await assertFails(file('doctor').put(pdf,meta));
+ await assertFails(file('patient').put(pdf,{contentType:'image/png'}));
+ await assertFails(file('patient').put(new Uint8Array(5*1024*1024+1),meta));
+ await assertSucceeds(file('patient').put(pdf,meta));
+ await assertFails(file('doctor').getMetadata());
+ await env.withSecurityRulesDisabled(c=>c.firestore().doc('consultations/chat1/messages/report1').set({senderUid:'patient',report:{path}}));
+ await assertSucceeds(file('doctor').getMetadata());
+ await assertFails(file('outsider').getMetadata());
+ await assertFails(file('patient').put(pdf,meta));
+ await assertFails(file('patient').delete());
+});

@@ -52,7 +52,7 @@ class DefaultFirebaseOptions {
 
   static const FirebaseOptions android = FirebaseOptions(
     apiKey: 'AIzaSyAgFWgXPjKLqoJZ4t1Oin8C4GcYeTRUPTs',
-    appId: '1:521264572099:android:4e8af59ec36cd165d2a476',
+    appId: '1:521264572099:android:4043b53c229943c1d2a476',
     messagingSenderId: '521264572099',
     projectId: 'clinc-app-8d915',
     storageBucket: 'clinc-app-8d915.firebasestorage.app',

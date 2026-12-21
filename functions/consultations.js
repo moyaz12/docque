@@ -28,6 +28,9 @@ module.exports = function install({exports, db, admin, onCall, HttpsError, payme
         return {consultationId:cr.id};
       }
       const d=publicDoctor(profile.data());
+      const currentFee=d.freeChatTest===true?0:d.feePaise;
+      if(r.data.expectedFeePaise!==undefined && r.data.expectedFeePaise!==currentFee)
+        throw new HttpsError('failed-precondition','The fee changed. Reopen the profile to review it before requesting a chat.');
       if(d.acceptingRequests!==true || millis(d.onlineUntil)<Date.now())throw new HttpsError('failed-precondition','This doctor is not online and accepting new requests. Existing chats remain available.');
       // Test sessions do not replace or modify a patient's existing paid request.
       const guard=db.collection('consultationReservations').doc(`${patientUid}_${doctorUid}${d.freeChatTest===true?'_free_test':''}`);
@@ -41,7 +44,7 @@ module.exports = function install({exports, db, admin, onCall, HttpsError, payme
           else return {consultationId:open.id};
         }
       }
-      tx.create(cr,{patientUid,doctorUid,doctorName:d.name,systemOfMedicine:d.systemOfMedicine,
+      tx.create(cr,{patientUid,doctorUid,doctorName:d.name,doctorSpecialty:d.specialty||'',systemOfMedicine:d.systemOfMedicine,
         concern,feePaise:d.freeChatTest===true?0:d.feePaise,isFreeTest:d.freeChatTest===true,
         financePolicy:{commissionBps:finance.data()?.commissionBps??null,version:finance.data()?.version||0,holdDays:7},
         status:'requested',paymentStatus:d.freeChatTest===true?'not_required':'unpaid',consentVersion:'text-chat-v1',
@@ -81,7 +84,7 @@ module.exports = function install({exports, db, admin, onCall, HttpsError, payme
       const snap=await tx.get(cr),c=snap.data();
       if(!c)throw new HttpsError('not-found','Consultation not found.');
       if(freeTest(c))throw new HttpsError('failed-precondition','Free test chats do not accept payments.');
-      if(payment.status!=='captured'||payment.order_id!==c.orderId||payment.amount!==c.feePaise||payment.currency!=='INR')throw new HttpsError('failed-precondition','Payment does not match.');
+      if(!payment.id||!c.orderId||payment.amount_refunded>0||payment.status!=='captured'||payment.order_id!==c.orderId||payment.amount!==c.feePaise||payment.currency!=='INR')throw new HttpsError('failed-precondition','Payment does not match.');
       if(c.paymentStatus==='paid') {
         if(c.paymentId!==payment.id)throw new HttpsError('already-exists','Payment already recorded.');
         return {status:c.status};
@@ -104,14 +107,25 @@ module.exports = function install({exports, db, admin, onCall, HttpsError, payme
       const profile=await tx.get(db.collection('chatDoctors').doc(c.doctorUid));
       publicDoctor(profile.data());
       if(c.orderId)return c;
-      if(millis(c.payBy)<Date.now())throw new HttpsError('deadline-exceeded','Payment window expired. Cancel this request and request again.');
+      if(millis(c.payBy)<=Date.now())throw new HttpsError('deadline-exceeded','Payment window expired. Cancel this request and request again.');
       if(c.orderPreparing)throw new HttpsError('failed-precondition','Order is being checked. Contact support before paying again.');
       tx.update(cr,{orderPreparing:true});return c;
     });
     if(c.paymentStatus==='paid'||freeTest(c))return {status:c.status};
-    if(c.orderId)return {orderId:c.orderId,amount:c.feePaise,keyId:razorpayKeyId.value()};
+    if(c.orderId){
+      // Keep the original order. Resolve provider state before re-opening checkout.
+      const list=await gateway().orders.fetchPayments(c.orderId);
+      const captured=list.items.find(p=>p.status==='captured');
+      if(captured)return activate(cr,captured);
+      if(list.items.some(p=>p.status!=='failed'))
+        throw new HttpsError('failed-precondition','Payment is being checked. Do not pay again.');
+      if(millis(c.payBy)<=Date.now())throw new HttpsError('deadline-exceeded','Payment window ended. Check payment status or contact support.');
+      return {orderId:c.orderId,amount:c.feePaise,keyId:razorpayKeyId.value()};
+    }
     const order=await gateway().orders.create({amount:c.feePaise,currency:'INR',receipt:cr.id,notes:{consultationId:cr.id}});
-    await cr.update({orderId:order.id});
+    if(!order?.id||order.currency!=='INR'||order.amount!==c.feePaise)
+      throw new HttpsError('failed-precondition','Order needs review. Contact support before paying.');
+    await cr.update({orderId:order.id,orderPreparing:false});
     return {orderId:order.id,amount:c.feePaise,keyId:razorpayKeyId.value()};
   });
   exports.checkConsultationPayment = onCall(paymentOptions,async r=>{
@@ -126,7 +140,8 @@ module.exports = function install({exports, db, admin, onCall, HttpsError, payme
     }
     const list=await gateway().orders.fetchPayments(c.orderId);
     const captured=list.items.find(p=>p.status==='captured');
-    return captured?activate(cr,captured):{status:'pending'};
+    if(captured)return activate(cr,captured);
+    return {status:'pending',retryAllowed:list.items.every(p=>p.status==='failed')&&millis(c.payBy)>Date.now()};
   });
   exports.sendConsultationMessage = onCall({region:'asia-south1'},async r=>{
     const u=uid(r),cr=ref(r.data.consultationId),messageId=id(r.data.messageId),mr=cr.collection('messages').doc(messageId);
@@ -136,7 +151,13 @@ module.exports = function install({exports, db, admin, onCall, HttpsError, payme
     const voicePath=r.data.voicePath??null;
     if(voicePath!==null&&(imagePath!==null||voicePath!==`consultationVoice/${cr.id}/${u}/${messageId}`))
       throw new HttpsError('invalid-argument','Invalid voice note reference.');
-    const body=text(r.data.text??'',imagePath||voicePath?0:1,3000);
+    const reportPath=r.data.reportPath??null;
+    if(reportPath!==null&&(imagePath!==null||voicePath!==null||reportPath!==`consultationReports/${cr.id}/${u}/${messageId}`))
+      throw new HttpsError('invalid-argument','Invalid report reference.');
+    const replyId=r.data.replyTo==null?null:id(r.data.replyTo);
+    if(replyId&&(replyId===messageId||voicePath||imagePath||reportPath))
+      throw new HttpsError('invalid-argument','Reply with a new text message.');
+    const body=text(r.data.text??'',imagePath||voicePath||reportPath?0:1,3000);
     function canSend(c) {
       if(!c||!participant(c,u))throw new HttpsError('permission-denied','Not your consultation.');
       if(c.status!=='active'||(c.paymentStatus!=='paid'&&!freeTest(c))||millis(c.expiresAt)<=Date.now()||(!freeTest(c)&&!c.firstDoctorReplyAt&&millis(c.firstReplyBy)<=Date.now()))
@@ -145,9 +166,24 @@ module.exports = function install({exports, db, admin, onCall, HttpsError, payme
     function duplicate(c,old) {
       if(!c||!participant(c,u))throw new HttpsError('permission-denied','Not your consultation.');
       if(!old.exists)return false;
-      if(old.data().senderUid!==u||old.data().text!==body||(old.data().image?.path??null)!==imagePath||(old.data().voice?.path??null)!==voicePath)
+      if(old.data().senderUid!==u||(old.data().reply?.id??null)!==replyId||old.data().text!==body||(old.data().image?.path??null)!==imagePath||(old.data().voice?.path??null)!==voicePath||(old.data().report?.path??null)!==reportPath)
         throw new HttpsError('already-exists','Message reference already used.');
       return true;
+    }
+    let report=null;
+    if(reportPath) {
+      const [snapshot,old]=await Promise.all([cr.get(),mr.get()]);
+      if(duplicate(snapshot.data(),old))return {ok:true};
+      canSend(snapshot.data());
+      const file=admin.storage().bucket().file(reportPath);
+      const [metadata]=await file.getMetadata();
+      const size=Number(metadata.size);
+      if(metadata.contentType!=='application/pdf'||!Number.isSafeInteger(size)||size<12||size>5*1024*1024)
+        throw new HttpsError('invalid-argument','Choose a PDF up to 5 MB.');
+      const [bytes]=await file.download();
+      if(bytes.length!==size||bytes.subarray(0,5).toString()!=='%PDF-'||!bytes.subarray(-1024).includes('%%EOF'))
+        throw new HttpsError('invalid-argument','This file does not appear to be a PDF.');
+      report={path:reportPath,size,contentType:'application/pdf'};
     }
     let image=null;
     if(imagePath) {
@@ -182,7 +218,10 @@ module.exports = function install({exports, db, admin, onCall, HttpsError, payme
       if(metadata.contentType!=='audio/mp4'||!Number.isSafeInteger(size)||size<16||size>4*1024*1024||
         header.subarray(4,8).toString()!=='ftyp')
         throw new HttpsError('invalid-argument','Choose a valid voice note under 4 MB.');
-      voice={path:voicePath,size,contentType:'audio/mp4'};
+      const levels=r.data.voiceLevels;
+      if(levels!=null&&(!Array.isArray(levels)||levels.length>300||levels.some(n=>!Number.isInteger(n)||n<0||n>100)))
+        throw new HttpsError('invalid-argument','Invalid voice levels.');
+      voice={path:voicePath,size,contentType:'audio/mp4',...(levels?.length?{levels}:{})};
     }
     return db.runTransaction(async tx=>{
       const [snap,old]=await Promise.all([tx.get(cr),tx.get(mr)]);const c=snap.data();
@@ -190,10 +229,57 @@ module.exports = function install({exports, db, admin, onCall, HttpsError, payme
       canSend(c);
       const last=c[u===c.patientUid?'lastPatientMessageAt':'lastDoctorMessageAt'];
       if(millis(last)>Date.now()-1000)throw new HttpsError('resource-exhausted','Please wait a moment before sending again.');
-      tx.create(mr,{senderUid:u,text:body,...(image?{image}:{}),...(voice?{voice}:{}),createdAt:stamp()});
-      const updates={updatedAt:stamp(),[u===c.patientUid?'doctorUnread':'patientUnread']:admin.firestore.FieldValue.increment(1),[u===c.patientUid?'lastPatientMessageAt':'lastDoctorMessageAt']:stamp()};
+      let reply;
+      if(replyId){
+        const source=(await tx.get(cr.collection('messages').doc(replyId))).data();
+        if(!source||![c.patientUid,c.doctorUid].includes(source.senderUid))
+          throw new HttpsError('failed-precondition','Original message unavailable.');
+        const preview=source.voice?'Voice note':source.image?'Photo':source.report?'PDF report':
+          Array.from(String(source.text||'')).slice(0,100).join('');
+        reply={id:replyId,preview};
+      }
+      tx.create(mr,{senderUid:u,text:body,...(reply?{reply}:{}),...(image?{image}:{}),...(voice?{voice}:{}),...(report?{report}:{}),createdAt:stamp()});
+      const updates={updatedAt:stamp(),lastMessageId:messageId,
+        lastMessageKind:voice?'voice':image?'image':report?'report':'text',
+        lastMessageAt:stamp(),[u===c.patientUid?'lastPatientMessageId':'lastDoctorMessageId']:messageId,
+        [u===c.patientUid?'doctorUnread':'patientUnread']:admin.firestore.FieldValue.increment(1),[u===c.patientUid?'lastPatientMessageAt':'lastDoctorMessageAt']:stamp()};
       if(u===c.doctorUid&&!c.firstDoctorReplyAt)updates.firstDoctorReplyAt=stamp();
       tx.update(cr,updates);return {ok:true};
+    });
+  });
+  // Ephemeral typing leases and message watermarks are isolated from payment,
+  // earnings and notification triggers. Neither client supplies a timestamp.
+  exports.chatSignal = onCall({region:'asia-south1'},async r=>{
+    const u=uid(r),cr=ref(r.data.consultationId),sr=cr.collection('signals').doc('live');
+    const action=r.data.action;
+    return db.runTransaction(async tx=>{
+      const [room,live]=await Promise.all([tx.get(cr),tx.get(sr)]);
+      const c=room.data(),previous=live.data()||{};
+      if(!c||!participant(c,u))throw new HttpsError('permission-denied','Not your consultation.');
+      const patient=c.patientUid===u,role=patient?'patient':'doctor';
+      const patch={};
+      if(action==='typing') {
+        if(c.status!=='active'||millis(c.expiresAt)<=Date.now()||(!freeTest(c)&&(c.paymentStatus!=='paid'||(!c.firstDoctorReplyAt&&millis(c.firstReplyBy)<=Date.now()))))
+          throw new HttpsError('failed-precondition','Chat closed.');
+        const field=role+'TypingUntil';
+        if(r.data.active===true&&millis(previous[field])>Date.now()+4000)return {ok:true};
+        patch[field]=r.data.active===true?ts(Date.now()+6500):null;
+      } else if(action==='read'||action==='delivered') {
+        const messageId=id(r.data.messageId);
+        const m=(await tx.get(cr.collection('messages').doc(messageId))).data();
+        if(!m||m.senderUid!==(patient?c.doctorUid:c.patientUid)||!millis(m.createdAt))
+          throw new HttpsError('invalid-argument','Expected an incoming message.');
+        for(const field of action==='read'?['Delivered','Read']:['Delivered']) {
+          const key=role+field;
+          if(millis(previous[key])<millis(m.createdAt))patch[key]=m.createdAt;
+        }
+        const last=c[patient?'lastDoctorMessageId':'lastPatientMessageId'];
+        const lastAt=c[patient?'lastDoctorMessageAt':'lastPatientMessageAt'];
+        if(action==='read'&&(last===messageId||(!last&&millis(lastAt)<=millis(m.createdAt)))&&c[role+'Unread']>0)
+          tx.update(cr,{[role+'Unread']:0});
+      } else throw new HttpsError('invalid-argument','Unknown chat signal.');
+      if(Object.keys(patch).length)tx.set(sr,{...previous,...patch});
+      return {ok:true};
     });
   });
   exports.updateConsultation = onCall({region:'asia-south1'},async r=>{
@@ -202,7 +288,9 @@ module.exports = function install({exports, db, admin, onCall, HttpsError, payme
       const snap=await tx.get(cr),c=snap.data();
       if(!c||!participant(c,u))throw new HttpsError('permission-denied','Not your consultation.');
       const a=r.data.action;
-      if(a==='read') {tx.update(cr,{[u===c.patientUid?'patientUnread':'doctorUnread']:0});return {ok:true};}
+      if(a==='read') {
+        if(r.data.statusOnly===true&&(r.data.expectedStatus!==c.status||c[u===c.patientUid?'lastDoctorMessageAt':'lastPatientMessageAt']))return {ok:false};
+        tx.update(cr,{[u===c.patientUid?'patientUnread':'doctorUnread']:0});return {ok:true};}
       if(a==='refund'&&u===c.patientUid&&c.paymentStatus==='paid'&&!c.firstDoctorReplyAt&&millis(c.firstReplyBy)<=Date.now()&&c.status==='active') {
         tx.update(cr,{status:'refund_requested',refundRequestedAt:stamp(),updatedAt:stamp()});return {ok:true};
       }

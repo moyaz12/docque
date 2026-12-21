@@ -4,7 +4,7 @@
       "android": {
         "default": {
           "projectId": "clinc-app-8d915",
-          "appId": "1:521264572099:android:4e8af59ec36cd165d2a476",
+          "appId": "1:521264572099:android:4043b53c229943c1d2a476",
           "fileOutput": "android/app/google-services.json"
         }
       },
@@ -12,8 +12,8 @@
         "lib/firebase_options.dart": {
           "projectId": "clinc-app-8d915",
           "configurations": {
-            "android": "1:521264572099:android:4e8af59ec36cd165d2a476",
-            "ios": "1:521264572099:ios:aaf39461aaa71934d2a476",
+            "android": "1:521264572099:android:4043b53c229943c1d2a476",
+            "ios": "1:521264572099:ios:612fdf829262e98ad2a476",
             "macos": "1:521264572099:ios:aaf39461aaa71934d2a476",
             "web": "1:521264572099:web:e1dc29a06678ac63d2a476",
             "windows": "1:521264572099:web:af3bea5db86982b1d2a476"
@@ -22,6 +22,7 @@
       }
     }
   },
+  "storage": {"rules": "storage.rules"},
   "firestore": {
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"

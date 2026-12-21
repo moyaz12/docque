@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import 'app_theme.dart';
+import 'chat_widgets.dart';
 import 'docque_bottom_nav.dart';
 import 'history_screen.dart';
 import 'home_screen.dart';
@@ -16,7 +16,7 @@ class ReviewDemoScreen extends StatefulWidget {
 }
 
 class _ReviewDemoScreenState extends State<ReviewDemoScreen> {
-  // Home, appointments, sample chat, profile.
+  // Internal page order: Home, appointments, sample chat, account.
   int tab = 0;
   DateTime? booking;
   String bookingName = '';
@@ -38,20 +38,8 @@ class _ReviewDemoScreenState extends State<ReviewDemoScreen> {
     });
   }
 
-  Widget _messageBubble(String text, bool mine) => Align(
-    alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-    child: Container(
-      constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .8),
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: mine ? AppColors.brand : Theme.of(context).colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: SelectableText(text, style: TextStyle(
-        color: mine ? AppColors.ink : Theme.of(context).colorScheme.onSurface,
-      )),
-    ),
+  Widget _messageBubble(String text, bool mine) => ChatBubble(
+    mine: mine, time: 'Sample', child: SelectableText(text),
   );
 
   List<Map<String, dynamic>> get sampleBookings {
@@ -79,7 +67,6 @@ class _ReviewDemoScreenState extends State<ReviewDemoScreen> {
         HomeScreen(
           phone: '0000000000',
           reviewMode: true,
-          onProfileTap: () => setState(() => tab = 3),
           onReviewChat: () => setState(() => tab = 2),
           onReviewBooked: (name) => setState(() {
             booking = DateTime.now();
@@ -90,7 +77,13 @@ class _ReviewDemoScreenState extends State<ReviewDemoScreen> {
         HistoryScreen(phone: '0000000000', embedded: true, reviewBookings: sampleBookings),
         SafeArea(
           child: Column(children: [
-            const ListTile(title: Text('Free test chat · ₹0')),
+            Padding(padding: const EdgeInsets.all(8),child: OutlinedButton.icon(
+              onPressed: () => Navigator.push(context,MaterialPageRoute(builder: (_) =>
+                reviewBookingDirectory((name) => setState(() {
+                  booking=DateTime.now();bookingName=name;tab=1;
+                })))),
+              icon:const Icon(Icons.calendar_month_outlined),label:const Text('Book Appointment'))),
+            const Text('Sample chat · No payments'),
             Expanded(child: ListView(padding: const EdgeInsets.all(16), children: [
               _messageBubble('Hello, welcome to the sample consultation.', false),
               for (final message in messages) _messageBubble(message, true),
@@ -110,9 +103,9 @@ class _ReviewDemoScreenState extends State<ReviewDemoScreen> {
         ),
         const ProfileScreen(phone: '0000000000', embedded: true, reviewMode: true),
       ]),
-      bottomNavigationBar: tab == 2 ? null : DocQueBottomNavigationBar(
-        currentIndex: tab == 3 ? 2 : tab,
-        onTap: (index) => setState(() => tab = index == 2 ? 3 : index),
+      bottomNavigationBar: DocQueBottomNavigationBar(
+        currentIndex: tab == 1 ? 2 : tab == 2 ? 1 : tab,
+        onTap: (index) => setState(() => tab = index == 1 ? 2 : index == 2 ? 1 : index),
       ),
     );
   }

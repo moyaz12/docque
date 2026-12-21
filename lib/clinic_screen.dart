@@ -1,3 +1,5 @@
+import 'clinic_queue.dart';
+import 'clinic_hours.dart';
 import 'package:flutter/material.dart';
 import 'app_motion.dart';
 import 'app_theme.dart';
@@ -7,7 +9,6 @@ import 'package:intl/intl.dart';
 import 'booking_screen.dart';
 import 'token_screen.dart';
 
-const _kPrimary = AppColors.brandInk;
 
 class ClinicScreen extends StatefulWidget {
   final String phone;
@@ -46,7 +47,7 @@ class ClinicScreen extends StatefulWidget {
 }
 
 class _ClinicScreenState extends State<ClinicScreen> {
-  String get _today => DateFormat('yyyy-MM-dd').format(DateTime.now());
+  String get _today => DateFormat('yyyy-MM-dd').format(clinicNow());
 
   String _initials(String value) {
     final trimmed = value.trim();
@@ -78,9 +79,9 @@ class _ClinicScreenState extends State<ClinicScreen> {
         : Colors.black.withValues(alpha: 0.03);
 
     final today = _today;
-    final now = DateTime.now();
+    final now = clinicNow();
     final isClosed =
-        now.hour < widget.openHour || now.hour >= widget.closeHour;
+        !clinicIsOpen(now.hour, widget.openHour, widget.closeHour);
 
     return Scaffold(
       backgroundColor: scaffoldBg,
@@ -289,61 +290,11 @@ class _ClinicScreenState extends State<ClinicScreen> {
                     if (widget.reviewMode)
                       const ListTile(title: Text('Live Queue'), subtitle: Text('Sample queue · 3 waiting')),
                     // Live queue status
-                    if (!widget.reviewMode) StreamBuilder<QuerySnapshot>(
-                      stream: FirebaseFirestore.instance
-                          .collection('clinic')
-                          .doc(widget.clinicId)
-                          .collection('bookings')
-                          .where('date', isEqualTo: today)
-                          .where('status', whereIn: ['waiting', 'done'])
-                          .snapshots(),
-                      builder: (context, snapshot) {
-                        if (snapshot.hasError) {
-                          return Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(20),
-                            decoration: BoxDecoration(
-                              color: Colors.red.withValues(alpha: 0.05),
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(
-                                  color: Colors.red.withValues(alpha: 0.2)),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(Icons.wifi_off,
-                                    color: Colors.red.shade600),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Text(
-                                    'Unable to load queue. Check your connection.',
-                                    style: TextStyle(
-                                      color: Colors.red.shade700,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        }
-
-                        final allBookings =
-                            snapshot.hasData ? snapshot.data!.docs : [];
-                        final doneCount = allBookings
-                            .where((b) => b['status'] == 'done')
-                            .length;
-
-                        final waitingTokens = allBookings
-                            .where((b) => b['status'] == 'waiting')
-                            .map((b) => b['token'] as int)
-                            .toList()
-                          ..sort();
-                        final waitingCount = waitingTokens.length;
-                        final currentToken = waitingTokens.isNotEmpty
-                            ? waitingTokens.first
-                            : doneCount;
-
-                        return Container(
+                    if (!widget.reviewMode) ClinicQueue(widget.clinicId,today,builder:(context,queue){
+                      final tokens=(queue['waiting'] as List).cast<int>();
+                      final waitingCount=tokens.length;
+                      final currentToken=tokens.isNotEmpty?tokens.first:queue['done'];
+                      return Container(
                           width: double.infinity,
                           padding: const EdgeInsets.all(20),
                           decoration: BoxDecoration(
@@ -382,7 +333,7 @@ class _ClinicScreenState extends State<ClinicScreen> {
                                   Column(
                                     children: [
                                       Text(
-                                        allBookings.isEmpty
+                                        tokens.isEmpty
                                             ? '-'
                                             : '$currentToken',
                                         style: TextStyle(
@@ -564,10 +515,9 @@ class _ClinicScreenState extends State<ClinicScreen> {
                       height: 56,
                       child: MotionPress(child: ElevatedButton.icon(
                         onPressed: () {
-                          final hour = DateTime.now().hour;
+                          final hour = clinicNow().hour;
 
-                          if (hour < widget.openHour ||
-                              hour >= widget.closeHour) {
+                          if (!clinicIsOpen(hour, widget.openHour, widget.closeHour)) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
                                 content: Text(

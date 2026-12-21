@@ -1,3 +1,4 @@
+import 'checkout_guard.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'app_motion.dart';
@@ -7,7 +8,6 @@ import 'package:razorpay_flutter/razorpay_flutter.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'payment_recovery.dart';
 
-const _kPrimary = AppColors.brandInk;
 
 class PaymentScreen extends StatefulWidget {
   final String clinicId;
@@ -36,12 +36,13 @@ class PaymentScreen extends StatefulWidget {
 class _PaymentScreenState extends State<PaymentScreen> {
   late Razorpay _razorpay;
   late String _activeBookingId;
-  bool _isProcessing = true;
+  bool _isProcessing = false;
   String? _errorMessage;
 
   /// True once payment is verified server-side (or we know a charge likely
   /// went through). Never show "Retry Payment" in that state.
   bool _paymentSucceeded = false;
+  bool _checkoutPaused = false;
 
   @override
   void initState() {
@@ -61,11 +62,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
   }
 
   void _logError(String context, Object error) {
-    debugPrint('[PaymentScreen] $context: $error');
+    if(kDebugMode)debugPrint('[PaymentScreen] $context (${error.runtimeType})');
     // TODO: FirebaseCrashlytics.instance.recordError(...)
   }
 
   Future<void> _startCheckout() async {
+    if (_isProcessing || _paymentSucceeded || _checkoutPaused) return;
     setState(() {
       _isProcessing = true;
       _errorMessage = null;
@@ -102,11 +104,19 @@ class _PaymentScreenState extends State<PaymentScreen> {
         });
         return;
       }
+      if(!canResumeOrder(recovered)){
+        setState((){
+          _isProcessing=false;
+          _checkoutPaused=true;
+          _errorMessage='Checkout is paused. Check booking status before paying. If this continues, contact support.';
+        });
+        return;
+      }
       final orderId = data['orderId'] as String;
       final amountPaise = data['amount'];
       final keyId = data['keyId'] as String;
 
-      if (amountPaise is! num || !amountPaise.isFinite || amountPaise < 100) {
+      if (amountPaise is! int || amountPaise < 100 || data['currency']!='INR'||orderId.isEmpty||keyId.isEmpty) {
         throw StateError('Invalid server fee');
       }
       if (amountPaise != widget.amount * 100) {
@@ -119,6 +129,14 @@ class _PaymentScreenState extends State<PaymentScreen> {
           ],
         ));
         if (!mounted) return;
+        if (approved == true) {
+          final recheck=await PaymentRecovery.check(widget.clinicId,_activeBookingId);
+          if(!mounted)return;
+          if(!canResumeOrder(recheck)){
+            setState((){_isProcessing=false;_checkoutPaused=true;_errorMessage='Payment status changed. Please check booking status.';});
+            return;
+          }
+        }
         if (approved != true) {
           setState(() { _isProcessing = false; _errorMessage = 'Payment was not started. Your saved order can be resumed.'; });
           return;
@@ -138,6 +156,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
         'theme': {'color': '#78CDE2'},
       };
 
+      if(!mounted)return;
+      if(ModalRoute.of(context)?.isCurrent!=true)throw StateError('Checkout interrupted');
       _razorpay.open(options);
       // Stay in processing until Razorpay fires success/error.
     } catch (e) {
@@ -200,11 +220,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
       if (!mounted) return;
       setState(() {
         _isProcessing = false;
-        _errorMessage = _paymentSucceeded
-            ? 'Payment succeeded but we could not finalize your booking. '
-                'Please contact the clinic with your payment reference — do not pay again.'
-            : 'We could not verify your payment. Please contact the clinic '
-                'before trying again.';
+        _errorMessage = 'Payment confirmation is unavailable. Check booking status or contact the clinic. Do not pay again.';
       });
     }
   }
@@ -218,6 +234,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
   }
 
   Future<void> _checkStatus() async {
+    if(_isProcessing)return;
     setState(() => _isProcessing = true);
     try {
       final result = await PaymentRecovery.check(widget.clinicId, _activeBookingId);
@@ -230,7 +247,10 @@ class _PaymentScreenState extends State<PaymentScreen> {
       setState(() {
         _isProcessing = false;
         if (['review_required', 'refunded', 'refund_pending', 'cancelled'].contains(result['status'])) _paymentSucceeded = true;
-        _errorMessage = _statusMessage(result['status']);
+        _checkoutPaused = !canResumeOrder(result);
+        _errorMessage = !_checkoutPaused && !_paymentSucceeded
+            ? 'You can retry payment for this booking.'
+            : _statusMessage(result['status']);
       });
     } catch (_) {
       if (!mounted) return;
@@ -246,7 +266,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
       'Razorpay payment error',
       'code=${response.code} message=${response.message}',
     );
-    if (!mounted) return;
+    if (!mounted||_paymentSucceeded) return;
     setState(() {
       _isProcessing = false;
       // Retry always reuses the same saved order and checks server status first.
@@ -258,7 +278,11 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
   void _handleExternalWallet(ExternalWalletResponse response) {
     // Informational only — payment may still complete via the wallet flow.
-    debugPrint('[PaymentScreen] External wallet: ${response.walletName}');
+    if(!mounted||_paymentSucceeded)return;
+    setState((){
+      _isProcessing=false;
+      _errorMessage='Check the payment status after returning from your wallet. Do not pay twice.';
+    });
   }
 
   @override
@@ -274,7 +298,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
         automaticallyImplyLeading: false,
       ),
       body: Center(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
           child: _isProcessing
               ? Column(
@@ -307,7 +331,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                       child: const Text('Check Booking Status'),
                     )),
                     const SizedBox(height: 12),
-                    if (!_paymentSucceeded) ...[
+                    if (!_paymentSucceeded && !_checkoutPaused) ...[
                       SizedBox(
                         width: double.infinity,
                         child: MotionPress(child: ElevatedButton(

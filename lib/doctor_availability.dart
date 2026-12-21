@@ -64,10 +64,10 @@ class _DoctorAvailabilityState extends State<DoctorAvailability> {
       final until = d['onlineUntil'] as Timestamp?, seen = d['lastSeenAt'] as Timestamp?;
       final online = !snapshot.data!.metadata.isFromCache && until != null && until.toDate().isAfter(DateTime.now());
       final accepting = d['acceptingRequests'] == true && d['enabled'] == true && d['verified'] == true;
-      final title = online ? accepting ? 'Online · Accepting requests' : 'Online · Busy' : 'Offline';
+      final title = snapshot.data!.metadata.isFromCache ? 'Checking availability…' : online ? accepting ? 'Online · Accepting requests' : 'Online · Busy' : 'Offline';
       String lastSeen = '';
-      if (!online && seen != null) { final date = seen.toDate().toLocal(); lastSeen = ' · last seen ${date.day}/${date.month} ${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}'; }
-      if (widget.controls) return SwitchListTile.adaptive(title: Text(title), subtitle: const Text('Pause new requests anytime. Accepted consultations remain your responsibility.'), value: accepting, onChanged: busy ? null : toggle);
-      return Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.circle, size: 8, color: online ? Colors.green.shade700 : Colors.grey), const SizedBox(width: 6), Flexible(child: Text('$title$lastSeen', style: const TextStyle(fontSize: 12)))]);
+      if (!snapshot.data!.metadata.isFromCache && !online && seen != null) { final date = seen.toDate().toLocal(); lastSeen = ' · last seen ${date.day}/${date.month} ${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}'; }
+      if (widget.controls) return SwitchListTile.adaptive(title: Text(title), subtitle: const Text('Pause new requests anytime. Accepted consultations remain your responsibility.'), value: accepting, onChanged: busy || snapshot.data!.metadata.isFromCache ? null : toggle);
+      return Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.circle, size: 8, color: online ? Colors.green.shade700 : Colors.grey), const SizedBox(width: 6), Flexible(child: Text('$title$lastSeen', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)))]);
     });
 }

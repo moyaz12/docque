@@ -1,3 +1,4 @@
+import 'clinic_queue.dart';
 import 'appointment_attendance.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -142,12 +143,15 @@ class _TokenScreenState extends State<TokenScreen> {
                     .doc('delay')
                     .snapshots(),
                 builder: (context, alertSnapshot) {
-                  return StreamBuilder<QuerySnapshot>(
+                  return ClinicQueue(widget.clinicId,today,builder:(context,queue){
+                    final phone=FirebaseAuth.instance.currentUser?.phoneNumber;
+                    if(phone==null||!phone.startsWith('+91'))return const Center(child:Text('Sign in with your linked phone.'));
+                    return StreamBuilder<QuerySnapshot>(
                     stream: FirebaseFirestore.instance
                         .collection('clinic')
                         .doc(widget.clinicId)
                         .collection('bookings')
-                        .where('date', isEqualTo: today)
+                        .where('phone',isEqualTo:phone.substring(3)).where('date', isEqualTo: today)
                         .snapshots(),
                     builder: (context, snapshot) {
                       if (snapshot.hasError) {
@@ -174,12 +178,7 @@ class _TokenScreenState extends State<TokenScreen> {
                       if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
                       final allDocs =
                           snapshot.hasData ? snapshot.data!.docs : [];
-                      final doneCount = allDocs
-                          .where((d) =>
-                              d['status'] == 'done' ||
-                              d['status'] == 'noshow')
-                          .length;
-
+                      final doneCount=(queue['done'] as int)+(queue['missed'] as int);
                       String myStatus = 'waiting';
                       String? ownBookingId;
                       Map<String, dynamic>? ownBooking;
@@ -203,7 +202,7 @@ class _TokenScreenState extends State<TokenScreen> {
                         }
                       }
 
-                      if (widget.bookingId != null && ownBookingId == null) {
+                      if (ownBookingId == null) {
                         return const Center(child: Padding(padding: EdgeInsets.all(24),
                           child: Text('This appointment is unavailable for today or belongs to another account. Open Appointments for your booking history.')));
                       }
@@ -214,12 +213,7 @@ class _TokenScreenState extends State<TokenScreen> {
                       // "Now serving" and "tokens ahead" derive from the
                       // actual set of waiting tokens, so cancellations and
                       // no-shows don't break the queue position.
-                      final waitingTokens = allDocs
-                          .where((d) => d['status'] == 'waiting')
-                          .map((d) => d['token'] as int)
-                          .toList()
-                        ..sort();
-
+                      final waitingTokens=(queue['waiting'] as List).cast<int>();
                       final currentToken = waitingTokens.isNotEmpty
                           ? waitingTokens.first
                           : doneCount;
@@ -228,29 +222,7 @@ class _TokenScreenState extends State<TokenScreen> {
                           .where((t) => t < myToken)
                           .length;
 
-                      int avgMins = 10;
-                      if (snapshot.hasData) {
-                        final doneDocs = snapshot.data!.docs
-                            .where((d) =>
-                                d['status'] == 'done' &&
-                                d.data().toString().contains('doneAt'))
-                            .toList();
-                        if (doneDocs.length >= 2) {
-                          final times = doneDocs
-                              .where((d) => d['doneAt'] != null)
-                              .map((d) => (d['doneAt'] as Timestamp).toDate())
-                              .toList();
-                          times.sort();
-                          if (times.length >= 2) {
-                            final totalMins =
-                                times.last.difference(times.first).inMinutes;
-                            avgMins = (totalMins / (times.length - 1))
-                                .round()
-                                .clamp(5, 30);
-                          }
-                        }
-                      }
-
+                      final avgMins=queue['average'] as int;
                       final waitMinutes = tokensAhead * avgMins;
 
                       // Reads delayMinutes directly instead of parsing the
@@ -267,10 +239,10 @@ class _TokenScreenState extends State<TokenScreen> {
 
                       final arrivalTime =
                           _getArrivalTime(tokensAhead, avgMins, delayMins);
-                      final isMyTurn = ownBookingId != null && tokensAhead <= 0 &&
+                      final isMyTurn = tokensAhead <= 0 &&
                           !myBookingDone &&
                           !myBookingCancelled;
-                      final isNext = ownBookingId != null && tokensAhead == 1 &&
+                      final isNext = tokensAhead == 1 &&
                           !myBookingDone &&
                           !myBookingCancelled;
 
@@ -484,15 +456,15 @@ class _TokenScreenState extends State<TokenScreen> {
 
 
 
-                            if (ownBookingId != null && ownBooking != null)
+                            if (ownBooking != null)
                               AppointmentAttendanceCard(key: ValueKey('attendance-$ownBookingId'),
                                 clinicId: widget.clinicId, bookingId: ownBookingId, booking: ownBooking),
-                            if (myStatus == 'waiting' && ownBookingId != null) ...[
+                            if (myStatus == 'waiting') ...[
                               TravelPlanCard(key: ValueKey(ownBookingId), clinicId: widget.clinicId, bookingId: ownBookingId,
                                 waitMinutes: waitMinutes + delayMins, alertsEnabled: leaveAlertEnabled),
                               const SizedBox(height: 16),
                             ],
-                            if (!myBookingDone && !myBookingCancelled && ownBookingId != null)
+                            if (!myBookingDone && !myBookingCancelled)
                               SizedBox(
                                 width: double.infinity,
                                 height: 56,
@@ -517,6 +489,7 @@ class _TokenScreenState extends State<TokenScreen> {
                       );
                     },
                   );
+                });
                 },
               ),
             ),
@@ -526,21 +499,21 @@ class _TokenScreenState extends State<TokenScreen> {
     );
   }
 
-  void _cancelBooking(BuildContext context, String today) {
+  void _cancelBooking(BuildContext screenContext, String today) {
     showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
+      context: screenContext,
+      builder: (dialogContext) => AlertDialog(
         title: const Text('Cancel Booking?'),
         content: const Text(
             'Are you sure you want to cancel your appointment?'),
         actions: [
           MotionPress(child: TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.pop(dialogContext),
             child: const Text('No, keep it'),
           )),
           MotionPress(child: ElevatedButton(
             onPressed: () async {
-              Navigator.pop(context);
+              Navigator.pop(dialogContext);
               if (_isCancelling) return;
               setState(() => _isCancelling = true);
 
@@ -579,11 +552,12 @@ class _TokenScreenState extends State<TokenScreen> {
                 if (!mounted) return;
                 setState(() => _isCancelling = false);
 
+                final messenger = ScaffoldMessenger.of(context);
                 Navigator.popUntil(context, (route) {
                   return route.settings.name == '/home' || route.isFirst;
                 });
 
-                ScaffoldMessenger.of(context).showSnackBar(
+                messenger.showSnackBar(
                   const SnackBar(
                       content: Text('Booking cancelled successfully')),
                 );

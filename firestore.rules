@@ -1,33 +1,95 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+
     function isSignedIn() {
       return request.auth != null;
     }
+
     function isStaff() {
       return isSignedIn() &&
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'staff';
     }
 
+    function isOwnerPhone(phone) {
+      return isSignedIn() &&
+        phone is string &&
+        ('+91' + phone) == request.auth.token.phone_number;
+    }
+
+    function isPaidUnclaimedStub() {
+      return resource.data.paymentStatus == 'paid' &&
+        !('phone' in resource.data) &&
+        resource.data.reservedPhone == request.auth.token.phone_number;
+    }
+
     match /clinic/{clinicId} {
       allow read: if true;
-      allow create: if false;
-      allow delete: if false;
-      // Token allocation is performed exclusively by the payment backend.
-      allow update: if isStaff();
+      allow create, delete: if false;
+
+      allow update: if isStaff() ||
+        (
+          isSignedIn() &&
+          request.resource.data.diff(resource.data)
+            .affectedKeys()
+            .hasOnly(['nextToken', 'lastTokenDate']) &&
+          request.resource.data.nextToken is int &&
+          request.resource.data.lastTokenDate is string &&
+          (
+            (
+              request.resource.data.lastTokenDate ==
+                resource.data.get('lastTokenDate', '') &&
+              request.resource.data.nextToken ==
+                resource.data.get('nextToken', 1) + 1
+            ) ||
+            (
+              request.resource.data.lastTokenDate !=
+                resource.data.get('lastTokenDate', '') &&
+              request.resource.data.nextToken == 2
+            )
+          )
+        );
+
+      match /queue/{day} {
+        allow get: if isSignedIn();
+        allow list, write: if false;
+      }
 
       match /bookings/{bookingId} {
         allow read: if isSignedIn();
-
-        // Patient bookings are created by Admin SDK after capture is verified.
         allow create: if isStaff();
 
         allow update: if isStaff() ||
           (
             isSignedIn() &&
-            ('+91' + resource.data.phone) == request.auth.token.phone_number &&
+            ('phone' in resource.data) &&
+            isOwnerPhone(resource.data.phone) &&
             request.resource.data.status == 'cancelled' &&
-            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+            request.resource.data.diff(resource.data)
+              .affectedKeys()
+              .hasOnly(['status'])
+          ) ||
+          (
+            isSignedIn() &&
+            isPaidUnclaimedStub() &&
+            isOwnerPhone(request.resource.data.phone) &&
+            request.resource.data.status == 'waiting' &&
+            request.resource.data.token is int &&
+            request.resource.data.token > 0 &&
+            request.resource.data.name is string &&
+            request.resource.data.name.size() > 1 &&
+            request.resource.data.date is string &&
+            request.resource.data.paymentStatus == 'paid' &&
+            request.resource.data.paymentMethod == 'online' &&
+            request.resource.data.consultationFee is int &&
+            request.resource.data.bookingFee is int &&
+            request.resource.data.diff(resource.data)
+              .affectedKeys()
+              .hasOnly([
+                'name', 'phone', 'token', 'date', 'status', 'createdAt',
+                'fcmToken', 'paymentMethod', 'paymentStatus',
+                'consultationFee', 'bookingFee'
+              ])
           );
 
         allow delete: if false;
@@ -43,29 +105,60 @@ service cloud.firestore {
       }
     }
 
-    // Doctor profiles are provisioned by an administrator after credential review.
     match /chatDoctors/{doctorUid} {
-      allow read: if (resource.data.enabled == true && resource.data.verified == true) ||
-        (isSignedIn() && request.auth.uid == doctorUid);
+      allow read: if
+        (
+          resource.data.enabled == true &&
+          resource.data.verified == true
+        ) ||
+        (
+          isSignedIn() &&
+          request.auth.uid == doctorUid
+        );
+
       allow write: if false;
     }
+
     match /consultations/{consultationId} {
-      function member(data) {
-        return isSignedIn() && (request.auth.uid == data.patientUid || request.auth.uid == data.doctorUid);
+      function isParticipant(data) {
+        return isSignedIn() &&
+          (
+            request.auth.uid == data.patientUid ||
+            request.auth.uid == data.doctorUid
+          );
       }
-      allow read: if member(resource.data);
+
+      allow read: if isParticipant(resource.data);
       allow write: if false;
+
+      match /signals/live {
+        allow get: if isParticipant(
+          get(
+            /databases/$(database)/documents/consultations/$(consultationId)
+          ).data
+        );
+        allow list, write: if false;
+      }
+
       match /messages/{messageId} {
-        allow read: if member(get(/databases/$(database)/documents/consultations/$(consultationId)).data);
+        allow read: if isParticipant(
+          get(
+            /databases/$(database)/documents/consultations/$(consultationId)
+          ).data
+        );
+
         allow write: if false;
       }
     }
 
     match /users/{uid} {
       allow read: if isSignedIn() && request.auth.uid == uid;
-      allow create: if false;
-      allow update: if false;
-      allow delete: if false;
+      allow create, update, delete: if false;
+    }
+
+    match /app_config/{doc} {
+      allow read: if true;
+      allow write: if false;
     }
   }
 }

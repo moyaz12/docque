@@ -4,7 +4,6 @@ import 'app_theme.dart';
 import 'privacy_policy_screen.dart';
 import 'terms_screen.dart';
 
-const _kPrimary = AppColors.brandInk;
 
 class AboutScreen extends StatelessWidget {
   const AboutScreen({super.key});

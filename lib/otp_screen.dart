@@ -8,7 +8,6 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:pinput/pinput.dart';
 import 'main_navigation_screen.dart';
 
-const _kPrimary = AppColors.brandInk;
 
 class OtpScreen extends StatefulWidget {
   final String phone;

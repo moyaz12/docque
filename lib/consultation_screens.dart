@@ -1,3 +1,9 @@
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
+import 'checkout_guard.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'chat_widgets.dart';
+import 'chat_reports.dart';
+import 'home_screen.dart' show chatBookingDirectory;
 import 'doctor_wallet.dart';
 import 'doctor_availability.dart';
 import 'notification_inbox.dart';
@@ -56,7 +62,7 @@ class _ChatApi {
   final FirebaseApp app;
   _ChatApi(this.app);
   FirebaseFirestore get db => FirebaseFirestore.instanceFor(app: app);
-  String get uid => FirebaseAuth.instanceFor(app: app).currentUser!.uid;
+  String? get uid => FirebaseAuth.instanceFor(app: app).currentUser?.uid;
   Future<dynamic> call(String name, Map<String, dynamic> data) async =>
       (await FirebaseFunctions.instanceFor(app: app, region: 'asia-south1').httpsCallable(name).call(data).timeout(const Duration(seconds: 20))).data;
 }
@@ -132,7 +138,10 @@ class _ChatQueryStatus extends StatelessWidget {
 class ConsultationHub extends StatefulWidget {
   final FirebaseApp? app;
   final bool doctor;
-  const ConsultationHub({super.key, this.app, this.doctor = false});
+  final bool embedded;
+  final int initialTabIndex;
+  const ConsultationHub({super.key, this.app, this.doctor = false,
+    this.embedded = false, this.initialTabIndex = 0});
   @override
   State<ConsultationHub> createState() => _ConsultationHubState();
 }
@@ -149,8 +158,7 @@ class _ConsultationHubState extends State<ConsultationHub> {
   }
   @override
   void dispose() { presence?.dispose(); super.dispose(); }
-  late final Stream<QuerySnapshot<Map<String, dynamic>>> inbox = api.db.collection('consultations')
-    .where(doctor ? 'doctorUid' : 'patientUid', isEqualTo: api.uid).orderBy('updatedAt', descending: true).limit(100).snapshots();
+  late final auth=FirebaseAuth.instanceFor(app:api.app).authStateChanges();
   Future<void> notificationSettings() async {
     await showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(title: const Text('Chat notifications'),
       content: ValueListenableBuilder<String>(valueListenable: ConsultationNotifications.status(api.app), builder: (_, value, __) => Text(value)),
@@ -159,54 +167,125 @@ class _ConsultationHubState extends State<ConsultationHub> {
   }
   @override
   Widget build(BuildContext context) {
-    final signedIn = FirebaseAuth.instanceFor(app: api.app).currentUser != null;
-    return DefaultTabController(length: doctor ? 1 : 2, animationDuration: motionReduced(context) ? Duration.zero : const Duration(milliseconds: 220), child: Scaffold(
-      appBar: AppBar(title: Text(doctor ? 'Doctor consultations' : 'Doctor chat'), actions: [
+    return StreamBuilder<User?>(stream:auth,builder:(context,user){
+      final uid=user.data?.uid;
+      if(uid==null||user.hasError)return Scaffold(appBar:widget.embedded?null:AppBar(),body:Center(child:user.connectionState==ConnectionState.waiting?const CircularProgressIndicator():const Text('Please sign in to continue.')));
+      return Scaffold(key:ValueKey(uid),appBar: AppBar(automaticallyImplyLeading: !widget.embedded,
+        centerTitle:false,backgroundColor:Theme.of(context).colorScheme.surface,foregroundColor:Theme.of(context).colorScheme.onSurface,
+        title: Text(doctor ? 'Consultations' : 'Chats',style:TextStyle(fontSize:doctor?18:25,fontWeight:FontWeight.bold,color:Theme.of(context).colorScheme.onSurface)), actions: [
         if (doctor) IconButton(tooltip: 'Wallet & earnings', icon: const Icon(Icons.account_balance_wallet_outlined), onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => DoctorWalletScreen(app: api.app)))),
         NotificationInboxButton(app: api.app),
-        IconButton(tooltip: 'Notification settings', onPressed: notificationSettings, icon: const Icon(Icons.notifications_active_outlined)),
+        IconButton(tooltip: 'Notification settings', onPressed: notificationSettings, icon: const Icon(Icons.settings_outlined)),
         if (doctor) IconButton(tooltip: 'Sign out doctor', icon: const Icon(Icons.logout), onPressed: () async {
           final yes = await showDialog<bool>(context: context, builder: (c) => AlertDialog(title: const Text('Sign out doctor?'), content: const Text('This removes doctor notifications from this phone. Your patient account stays signed in.'), actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep signed in')), TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Sign out'))]));
           if (yes != true) return;
           await DoctorSession.signOut(api.app);
           if (context.mounted) Navigator.pop(context);
         }),
-      ],
-        bottom: TabBar(labelColor: AppColors.ink, unselectedLabelColor: AppColors.ink.withValues(alpha: .72), indicatorColor: AppColors.brandInk, dividerColor: Colors.transparent, indicatorSize: TabBarIndicatorSize.tab, labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600), tabs: [const Tab(text: 'Conversations'), if (!doctor) const Tab(text: 'Find a doctor')])),
-      body: !signedIn ? const Center(child: Text('Please sign in to continue.')) : Column(children: [
-        if (doctor) DoctorAvailability(app: api.app, doctorId: api.uid, controls: true),
-        Expanded(child: TabBarView(children: [
-        StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-          stream: inbox,
-          builder: (context, snap) {
-            if (snap.hasError) return _ChatQueryStatus(api: api,
-              query: api.db.collection('consultations').where(doctor ? 'doctorUid' : 'patientUid', isEqualTo: api.uid)
-                .orderBy('updatedAt', descending: true).limit(100),
-              title: 'Could not load conversations.', error: snap.error);
-            if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-            if (snap.data!.docs.isEmpty) return AppEmptyState(icon: Icons.forum_outlined,
-              title: doctor ? 'Your consultation inbox' : 'No conversations yet',
-              message: doctor ? 'New patient requests will appear here.' : 'Choose Find a doctor to request your first consultation.');
-            return ListView.builder(padding: const EdgeInsets.all(16), itemCount: snap.data!.docs.length,
-              itemBuilder: (context, i) {
-                final doc = snap.data!.docs[i], c = doc.data();
-                final unread = (c[doctor ? 'doctorUnread' : 'patientUnread'] as num? ?? 0).toInt();
-                return MotionEntrance(key: ValueKey(doc.id), child: Card(elevation: 0, margin: const EdgeInsets.only(bottom: 10), child: ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  leading: const CircleAvatar(backgroundColor: AppColors.tint, child: Icon(Icons.chat_bubble_outline_rounded, color: AppColors.brandInk)),
-                  title: Text(doctor ? 'Patient request' : '${c['doctorName']}', maxLines: 2),
-                  subtitle: Text('${_status(c)}\n${_date(c['updatedAt'] as Timestamp?)}'),
-                  trailing: unread > 0 ? CircleAvatar(radius: 13, backgroundColor: AppColors.brand, child: Text('$unread', style: const TextStyle(fontSize: 11, color: AppColors.ink))) : const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ConsultationRoom(app: api.app, consultationId: doc.id))),
-                )));
-              });
-          }),
-        if (!doctor) _DoctorDirectory(api: api),
-      ])),
-      ]),
-    ));
+      ]),body:_ChatInbox(api:api,uid:uid,doctor:doctor,showDirectory:!doctor&&widget.initialTabIndex==1));
+    });
   }
 }
+
+class _ChatInbox extends StatefulWidget {
+  final _ChatApi api;
+  final String uid;
+  final bool doctor;
+  final bool showDirectory;
+  const _ChatInbox({required this.api,required this.uid,required this.doctor,required this.showDirectory});
+  @override
+  State<_ChatInbox> createState()=>_ChatInboxState();
+}
+class _ChatInboxState extends State<_ChatInbox>{
+  late final query=widget.api.db.collection('consultations').where(widget.doctor?'doctorUid':'patientUid',isEqualTo:widget.uid).orderBy('updatedAt',descending:true).limit(100);
+  late var inbox=query.snapshots();
+  final search=TextEditingController();
+  InboxFilter filter=InboxFilter.all;
+  late bool directory=widget.showDirectory;
+  final directorySearch=TextEditingController();
+  @override
+  void dispose(){directorySearch.dispose();search.dispose();super.dispose();}
+  @override
+  Widget build(BuildContext context){
+    final colors=Theme.of(context).colorScheme;
+    final field=directory?directorySearch:search;
+    final header=Column(mainAxisSize:MainAxisSize.min,children:[
+      if(widget.doctor) DoctorAvailability(app:widget.api.app,doctorId:widget.uid,controls:true)
+      else Padding(padding:const EdgeInsets.fromLTRB(16,10,16,4),child:TextField(
+        key:ValueKey(directory),controller:field,onChanged:(_)=>setState((){}),textInputAction:TextInputAction.search,
+        decoration:InputDecoration(hintText:'Search doctors or specialities',hintMaxLines:1,prefixIcon:const Icon(Icons.search),
+        suffixIcon:field.text.isEmpty?null:IconButton(tooltip:'Clear search',icon:const Icon(Icons.close),onPressed:()=>setState(field.clear)),
+        filled:true,fillColor:colors.surfaceContainerLow,enabledBorder:OutlineInputBorder(borderRadius:BorderRadius.circular(18),borderSide:BorderSide.none)))),
+      DefaultTabController(length:widget.doctor?3:4,initialIndex:directory?0:filter.index+(widget.doctor?0:1),
+        animationDuration:motionReduced(context)?Duration.zero:const Duration(milliseconds:200),
+        child:TabBar(isScrollable:true,tabAlignment:TabAlignment.start,labelPadding:const EdgeInsets.symmetric(horizontal:12),
+        labelColor:colors.primary,unselectedLabelColor:colors.onSurfaceVariant,indicatorColor:colors.primary,
+        onTap:(i){FocusScope.of(context).unfocus();setState((){
+          directory=!widget.doctor&&i==0;
+          if(!directory)filter=InboxFilter.values[i-(widget.doctor?0:1)];
+        });},tabs:[if(!widget.doctor)const Tab(text:'Find doctors'),const Tab(text:'All chats'),const Tab(text:'Unread'),const Tab(text:'Closed')]))
+    ]);
+    if(directory)return _DoctorDirectory(api:widget.api,uid:widget.uid,search:field.text,header:header);
+    return Material(color:colors.surface,child:StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(
+      stream:inbox,builder:(context,snap){
+        final docs=snap.data?.docs.where((d)=>matchesChat(d.data(),filter,search.text,doctor:widget.doctor)).toList();
+        return ListView(key:PageStorageKey(widget.uid),keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,padding:const EdgeInsets.only(bottom:24),children:[
+          header,
+          if(snap.hasError)...[
+            TextButton.icon(onPressed:()=>setState(()=>inbox=query.snapshots()),icon:const Icon(Icons.refresh),label:const Text('Retry')),
+            SizedBox(height:350,child:_ChatQueryStatus(api:widget.api,query:query,title:'Could not load conversations.',error:snap.error))]
+          else if(docs==null)const LinearProgressIndicator()
+          else if(docs.isEmpty)Padding(padding:const EdgeInsets.all(32),child:Text(search.text.isNotEmpty?'No matching conversations':filter==InboxFilter.unread?'You’re all caught up':filter==InboxFilter.closed?'No closed chats':widget.doctor?'New requests will appear here.':'Tap Find doctors to start a chat.',textAlign:TextAlign.center))
+          else for(final doc in docs)...[
+            _InboxTile(key:ValueKey(doc.id),api:widget.api,doc:doc,doctor:widget.doctor),
+            Divider(key:ValueKey('line-${doc.id}'),height:1,indent:80,color:colors.outlineVariant)],
+        ]);
+      }));
+  }
+}
+class _InboxTile extends StatefulWidget {
+  final _ChatApi api;
+  final QueryDocumentSnapshot<Map<String,dynamic>> doc;
+  final bool doctor;
+  const _InboxTile({super.key,required this.api,required this.doc,required this.doctor});
+  @override
+  State<_InboxTile> createState()=>_InboxTileState();
+}
+class _InboxTileState extends State<_InboxTile> {
+  // Keep previews inside the participant-only message collection.
+  late final last = widget.doc.reference.collection('messages')
+    .orderBy('createdAt',descending:true).limit(1).snapshots();
+  late final profile = widget.api.db.collection('chatDoctors')
+    .doc(widget.doc.data()['doctorUid'] as String).get();
+  @override
+  Widget build(BuildContext context) {
+    final c=widget.doc.data();
+    final doctor=widget.doctor;
+    final specialty=(c['doctorSpecialty']??'').toString();
+    Widget row(String subtitle) => StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(
+      stream:last,builder:(context,snapshot){
+        final docs=snapshot.data?.docs;
+        final m=docs==null||docs.isEmpty?null:docs.first.data();
+        final text=snapshot.hasError?'Preview unavailable':m==null?_status(c):m['voice']!=null?'Voice note':m['image']!=null?'Photo':
+          m['report']!=null?'PDF report':(m['text']??'').toString().replaceAll(RegExp(r'\s+'),' ');
+        final stamp=(m?['createdAt']??c['updatedAt']) as Timestamp?;
+        return ChatRow(
+          title:doctor?'Patient consultation':(c['doctorName']??'Doctor').toString(),
+          specialty:subtitle,
+          preview:m!=null&&m['senderUid']==FirebaseAuth.instanceFor(app:widget.api.app).currentUser?.uid?'You: $text':text,
+          time:stamp==null?'':_messageDay(stamp)=='Today'?_messageTime(stamp):_messageDay(stamp),
+          unread:(c[doctor?'doctorUnread':'patientUnread'] as num? ?? 0).toInt(),
+          onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>ConsultationRoom(
+            app:widget.api.app,consultationId:widget.doc.id))),
+        );
+      });
+    if(doctor)return row(_status(c));
+    if(specialty.isNotEmpty)return row(specialty);
+    return FutureBuilder<DocumentSnapshot<Map<String,dynamic>>>(future:profile,
+      builder:(context,snapshot)=>row((snapshot.data?.data()?['specialty']??c['systemOfMedicine']??'').toString()));
+  }
+}
+
 String _profileText(Map<String, dynamic> d, String key) => (d[key] is String ? d[key] as String : '').trim();
 bool _completeDoctor(Map<String, dynamic> d) =>
     ['name', 'specialty', 'qualification', 'registrationNumber', 'systemOfMedicine']
@@ -214,7 +293,7 @@ bool _completeDoctor(Map<String, dynamic> d) =>
     d['feePaise'] is int && (d['feePaise'] as int) >= 100 && (d['feePaise'] as int) <= 1000000;
 List<String> _languages(Map<String, dynamic> d) =>
     d['languages'] is List ? (d['languages'] as List).whereType<String>().map((v) => v.trim()).where((v) => v.isNotEmpty).toList() : [];
-String _initials(String name) => name.split(RegExp(r'\s+')).where((v) => v.isNotEmpty).take(2).map((v) => v[0].toUpperCase()).join();
+String _initials(String name) => chatInitials(name);
 
 class _DoctorPortrait extends StatelessWidget {
   final Map<String, dynamic> data;
@@ -235,78 +314,99 @@ class _DoctorPortrait extends StatelessWidget {
 
 class _DoctorDirectory extends StatefulWidget {
   final _ChatApi api;
-  const _DoctorDirectory({required this.api});
+  final String uid,search;
+  final Widget header;
+  const _DoctorDirectory({required this.api,required this.header,required this.uid,required this.search});
   @override
   State<_DoctorDirectory> createState() => _DoctorDirectoryState();
 }
 class _DoctorDirectoryState extends State<_DoctorDirectory> {
-  String search = '', category = 'All';
-  _ChatApi get api => widget.api;
-  late final Stream<QuerySnapshot<Map<String, dynamic>>> profiles = api.db.collection('chatDoctors')
-    .where('enabled', isEqualTo: true).where('verified', isEqualTo: true).limit(100).snapshots(includeMetadataChanges: true);
+  String category='All';
+  late final query=widget.api.db.collection('chatDoctors').where('enabled',isEqualTo:true).where('verified',isEqualTo:true).limit(100);
+  late var profiles=query.snapshots(includeMetadataChanges:true);
+  Set<String> saved={};
+  String get storageKey=>'savedDoctors.${widget.api.app.name}.${widget.uid}';
+  bool writing=false;
+  Timer? refresh;
   @override
-  Widget build(BuildContext context) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-    stream: profiles,
-    builder: (context, snap) {
-      final query = api.db.collection('chatDoctors').where('enabled', isEqualTo: true).where('verified', isEqualTo: true).limit(100);
-      if (snap.hasError) return _ChatQueryStatus(api: api, query: query,
-        title: 'Could not load the doctor directory.', error: snap.error);
-      if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-      if (snap.data!.docs.isEmpty) return _ChatQueryStatus(api: api, query: query,
-        title: snap.data!.metadata.isFromCache ? 'Connecting to the doctor directory…' : 'No doctors are available for online consultation yet.',
-        fromCache: snap.data!.metadata.isFromCache);
-      final docs = snap.data!.docs.where((doc) {
-        final d = doc.data();
-        final words = '${_profileText(d, 'name')} ${_profileText(d, 'specialty')} ${_profileText(d, 'systemOfMedicine')} ${_languages(d).join(' ')}'.toLowerCase();
-        final categoryMatch = category == 'All' || (category == 'Homeopathy'
-          ? ['homeo', 'homoeo'].any(words.contains)
-          : category == 'Ayurveda' ? words.contains('ayurved')
-          : category == 'Dermatology' ? words.contains('dermat') || words.contains('skin')
-          : words.contains('general'));
-        return words.contains(search.trim().toLowerCase()) && categoryMatch;
-      }).toList();
-      return AppPageBody(child: ListView(padding: const EdgeInsets.all(20), children: [
-        const Text('Find the right doctor', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
-        const SizedBox(height: 6), const Text('Read their profile, request a consultation, then pay after acceptance.'),
-        const SizedBox(height: 16),
-        TextField(onChanged: (v) => setState(() => search = v), decoration: const InputDecoration(
-          hintText: 'Name, specialty or language', prefixIcon: Icon(Icons.search_rounded))),
-        const SizedBox(height: 12),
-        Wrap(spacing: 7, runSpacing: 4, children: ['All', 'General', 'Dermatology', 'Homeopathy', 'Ayurveda'].map((label) =>
-          ChoiceChip(label: Text(label), selected: category == label, onSelected: (_) => setState(() => category = label))).toList()),
-        const SizedBox(height: 16),
-        Text('${docs.length} ${docs.length == 1 ? 'doctor' : 'doctors'}', style: Theme.of(context).textTheme.labelLarge),
-        const SizedBox(height: 12),
-        if (docs.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Text('No matches. Try another specialty or search.', textAlign: TextAlign.center)),
-        ...docs.map((doc) {
-          final d = doc.data(); final complete = _completeDoctor(d);
-          void open() => Navigator.push(context, MaterialPageRoute(builder: (_) => DoctorProfileScreen(app: api.app, doctorId: doc.id)));
-          return MotionEntrance(key: ValueKey(doc.id), child: Card(elevation: 0, margin: const EdgeInsets.only(bottom: 14), clipBehavior: Clip.antiAlias,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant)),
-            child: InkWell(onTap: open, child: Padding(padding: const EdgeInsets.all(18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                _DoctorPortrait(data: d), const SizedBox(width: 12),
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(_profileText(d, 'name'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-                  DoctorAvailability(app: api.app, doctorId: doc.id),
-                  if (_profileText(d, 'specialty').isNotEmpty) Text(_profileText(d, 'specialty')),
-                  if (_profileText(d, 'qualification').isNotEmpty) Text(_profileText(d, 'qualification'), style: Theme.of(context).textTheme.bodySmall),
-                ])),
-              ]),
-              const SizedBox(height: 12),
-              Wrap(spacing: 6, runSpacing: 6, children: [
-                if (_profileText(d, 'systemOfMedicine').isNotEmpty) Chip(label: Text(_profileText(d, 'systemOfMedicine'))),
-                ..._languages(d).map((v) => Chip(label: Text(v))),
-              ]),
-              const SizedBox(height: 10),
-              Text(complete ? '${_money(_profileFee(d))} · one text consultation' : 'Not accepting requests · profile incomplete', style: const TextStyle(fontWeight: FontWeight.w700)),
-              const SizedBox(height: 12),
-              SizedBox(width: double.infinity, child: MotionPress(child: OutlinedButton(onPressed: open, child: const Text('View doctor profile')))),
-            ])))));
-        }),
-        const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Text('Text consultations are not for emergencies. No payment is taken when you send a request.', style: TextStyle(fontSize: 12))),
-      ]));
+  void initState(){
+    super.initState();load();
+    refresh=Timer.periodic(const Duration(seconds:15),(_){
+      if(mounted&&TickerMode.valuesOf(context).enabled)setState((){});
     });
+  }
+  @override
+  void dispose(){refresh?.cancel();super.dispose();}
+  Future<void> load()async{
+    try{
+      final prefs=await SharedPreferences.getInstance();
+      if(mounted)setState(()=>saved=(prefs.getStringList(storageKey)??[]).toSet());
+    }catch(_){if(mounted)notice();}
+  }
+  void notice()=>ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Saved doctors are unavailable on this device.')));
+  Future<void> toggle(String id)async{
+    if(writing)return;
+    writing=true;
+    try{
+      final prefs=await SharedPreferences.getInstance();
+      if(!mounted)return;
+      final ids=(prefs.getStringList(storageKey)??[]).toSet();
+      if(!ids.remove(id))ids.add(id);
+      if(!await prefs.setStringList(storageKey,ids.toList()))throw StateError('Save failed');
+      if(mounted)setState(()=>saved=ids);
+    }catch(_){if(mounted)notice();}finally{writing=false;}
+  }
+  @override
+  Widget build(BuildContext context)=>Material(color:Theme.of(context).colorScheme.surface,child:AppPageBody(
+    child:StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(stream:profiles,builder:(context,snap){
+    final colors=Theme.of(context).colorScheme;
+    final all=snap.data?.docs??[];
+    final queryText=widget.search.trim().toLowerCase();
+    final categories={'All','Saved',for(final doc in all)if(_profileText(doc.data(),'specialty').isNotEmpty)_profileText(doc.data(),'specialty'),for(final doc in all)if(_profileText(doc.data(),'systemOfMedicine').isNotEmpty)_profileText(doc.data(),'systemOfMedicine')};
+    final docs=all.where((doc){
+      final d=doc.data();
+      final words=[d['name'],d['specialty'],d['systemOfMedicine'],..._languages(d)].join(' ').toLowerCase();
+      return words.contains(queryText)&&(category=='All'||(category=='Saved'?saved.contains(doc.id):[d['specialty'],d['systemOfMedicine']].contains(category)));
+    }).toList();
+    final fees=docs.map((e)=>e.data()).where((d)=>_completeDoctor(d)&&d['acceptingRequests']==true&&d['onlineUntil'] is Timestamp&&(d['onlineUntil'] as Timestamp).toDate().isAfter(DateTime.now())).map(_profileFee).where((fee)=>fee>0).toList()..sort();
+    final price=fees.isEmpty?'':fees.first==fees.last?_money(fees.first):'From ${_money(fees.first)}';
+    return ListView(key:PageStorageKey('directory.${widget.uid}'),keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,padding:const EdgeInsets.only(bottom:20),children:[
+      widget.header,
+      if(snap.hasError||snap.hasData&&all.isEmpty)...[
+        SizedBox(height:340,child:_ChatQueryStatus(api:widget.api,query:query,fromCache:snap.data?.metadata.isFromCache,title:snap.hasError?'Could not load doctors.':snap.data!.metadata.isFromCache?'Connecting…':'No doctors listed yet.',error:snap.error)),
+        TextButton(onPressed:()=>setState(()=>profiles=query.snapshots(includeMetadataChanges:true)),child:const Text('Retry'))]
+      else if(!snap.hasData)const LinearProgressIndicator()
+      else ...[
+        Container(margin:const EdgeInsets.fromLTRB(16,16,16,8),padding:const EdgeInsets.all(18),decoration:BoxDecoration(color:AppColors.brand.withValues(alpha:.23),borderRadius:BorderRadius.circular(22)),
+          child:Row(children:[Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            Text('Find a health consultant',style:Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight:FontWeight.bold,fontSize:20)),
+            const SizedBox(height:4),Text([if(price.isNotEmpty&&!snap.data!.metadata.isFromCache)price,'Chat for up to 24 hours'].join(' · '),style:TextStyle(color:colors.primary,fontSize:16))
+          ])),const SizedBox(width:6),Icon(Icons.mark_unread_chat_alt_outlined,color:colors.primary,size:38)])),
+        if(snap.data!.metadata.isFromCache)const Padding(padding:EdgeInsets.all(12),child:Text('Checking availability and prices…')),
+        SingleChildScrollView(scrollDirection:Axis.horizontal,padding:const EdgeInsets.symmetric(horizontal:16),child:Row(children:[
+          for(final name in categories)Padding(padding:const EdgeInsets.only(right:8),child:ChoiceChip(label:Text(name),selected:category==name,onSelected:(_)=>setState(()=>category=name)))])),
+        if(docs.isEmpty)Padding(padding:const EdgeInsets.all(24),child:Text(category=='Saved'&&saved.isEmpty?'Tap a bookmark to save a doctor on this device.':'No matches. Try another search or speciality.')),
+        for(final doc in docs)Builder(builder:(context){
+          final d=doc.data(),name=_profileText(d,'name'),years=d['experienceYears'];
+          final complete=_completeDoctor(d);
+          final online=!snap.data!.metadata.isFromCache&&d['onlineUntil'] is Timestamp&&(d['onlineUntil'] as Timestamp).toDate().isAfter(DateTime.now());
+          void open()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>DoctorProfileScreen(app:widget.api.app,doctorId:doc.id)));
+          return Column(children:[InkWell(onTap:open,child:Padding(padding:const EdgeInsets.fromLTRB(16,14,8,12),child:Row(children:[
+            ChatAvatar(name),const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              Wrap(crossAxisAlignment:WrapCrossAlignment.center,spacing:5,children:[Text(name,style:const TextStyle(fontSize:17,fontWeight:FontWeight.bold)),if(d['verified']==true)Icon(Icons.verified_rounded,color:colors.primary,size:17,semanticLabel:'Verified')]),
+              Text(_profileText(d,'specialty')),if(years is num&&years>=0)Text('$years years of experience',style:TextStyle(color:colors.onSurfaceVariant,fontSize:14)),
+              if(!snap.data!.metadata.isFromCache)Text(online?(d['acceptingRequests']==true?'● Available':'Busy'):'Offline',style:TextStyle(fontSize:13,color:online?colors.primary:colors.onSurfaceVariant)),
+              if(!complete)const Text('Profile incomplete')else if(!snap.data!.metadata.isFromCache)Text(d['freeChatTest']==true?'Free test':'${_money(_profileFee(d))} per chat',style:TextStyle(fontWeight:FontWeight.bold,color:colors.primary))
+            ])),Column(children:[
+              IconButton(tooltip:saved.contains(doc.id)?'Remove saved doctor':'Save doctor on this device',onPressed:()=>toggle(doc.id),icon:Icon(saved.contains(doc.id)?Icons.bookmark:Icons.bookmark_outline_rounded)),
+              TextButton(onPressed:open,child:const Text('Profile'))
+            ])
+          ]))),const Divider(height:1,indent:16)]);
+        }),
+        const Padding(padding:EdgeInsets.all(16),child:Text('For non-emergency concerns. Pay only after acceptance.'))
+      ]
+    ]);
+  })));
 }
 
 class DoctorProfileScreen extends StatelessWidget {
@@ -326,33 +426,37 @@ class DoctorProfileScreen extends StatelessWidget {
       ])));
   @override
   Widget build(BuildContext context) => StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-    stream: FirebaseFirestore.instanceFor(app: app).collection('chatDoctors').doc(doctorId).snapshots(),
+    stream: FirebaseFirestore.instanceFor(app: app).collection('chatDoctors').doc(doctorId).snapshots(includeMetadataChanges:true),
     builder: (context, snap) {
       if (snap.hasError) return Scaffold(appBar: AppBar(title: const Text('Doctor profile')), body: const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('This profile is no longer available. Return to the directory and choose another doctor.'))));
       if (!snap.hasData) return Scaffold(appBar: AppBar(title: const Text('Doctor profile')), body: const Center(child: CircularProgressIndicator()));
       final d = snap.data!.data();
       if (d == null) return Scaffold(appBar: AppBar(title: const Text('Doctor profile')), body: const Center(child: Text('Doctor profile not found.')));
       final ready = _completeDoctor(d) && d['enabled'] == true && d['verified'] == true;
-      final experience = d['experienceYears'];
-      return Scaffold(appBar: AppBar(title: const Text('Doctor profile')),
-        bottomNavigationBar: AppActionBar(child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Text(ready ? '${_money(_profileFee(d))} per consultation' : 'Consultation unavailable',
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 3), Text(d['freeChatTest'] == true ? 'Temporary free test · no payment required' : 'No payment until the doctor accepts', style: const TextStyle(fontSize: 12)),
-          const SizedBox(height: 12), SizedBox(width: double.infinity,
-            child: MotionPress(child: ElevatedButton(onPressed: ready ? () => _request(context, d) : null,
-              child: const Text('Request consultation')))),
+      final experience=d['experienceYears'];
+      final cache=snap.data!.metadata.isFromCache;
+      final available=ready&&!cache&&d['acceptingRequests']==true&&d['onlineUntil'] is Timestamp&&(d['onlineUntil'] as Timestamp).toDate().isAfter(DateTime.now());
+      final name=_profileText(d,'name');
+      return Scaffold(appBar:AppBar(title:const Text('Doctor profile')),
+        bottomNavigationBar:AppActionBar(child:Column(mainAxisSize:MainAxisSize.min,children:[
+          SizedBox(width:double.infinity,child:FilledButton.icon(
+            style:FilledButton.styleFrom(backgroundColor:AppColors.brand,foregroundColor:AppColors.ink,minimumSize:const Size(48,54)),
+            icon:const Icon(Icons.chat_bubble_outline_rounded),onPressed:available?(){
+              if((d['onlineUntil'] as Timestamp).toDate().isAfter(DateTime.now())){_request(context,d);}
+              else{ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Please wait for the doctor to come online.')));}
+            }:null,label:Text(cache?'Checking availability…':!available?'Chat unavailable':d['freeChatTest']==true?'Request free test chat':'Request chat · ${_money(_profileFee(d))}'))),
+          const SizedBox(height:6),Text(d['freeChatTest']==true?'Temporary free test · no payment required':'Pay only after the doctor accepts.')
         ])),
-        body: AppPageBody(child: ListView(padding: const EdgeInsets.all(20), children: [
-          AppSectionCard(child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            _DoctorPortrait(data: d, radius: 38), const SizedBox(width: 16),
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(_profileText(d, 'name'), style: Theme.of(context).textTheme.headlineSmall),
-              Text(_profileText(d, 'specialty')), Text(_profileText(d, 'systemOfMedicine')),
-              DoctorAvailability(app: app, doctorId: doctorId),
-            ])),
-          ])),
-          const SizedBox(height: 22),
+        body:AppPageBody(child:ListView(padding:const EdgeInsets.all(18),children:[
+          Container(padding:const EdgeInsets.all(18),decoration:BoxDecoration(color:AppColors.brand.withValues(alpha:.14),borderRadius:BorderRadius.circular(22)),
+            child:Column(children:[
+              ChatAvatar(name,radius:40),const SizedBox(height:10),
+              Text(name,textAlign:TextAlign.center,style:Theme.of(context).textTheme.headlineSmall),
+              Text(_profileText(d,'specialty')),Text(_profileText(d,'systemOfMedicine')),
+              if(d['verified']==true)const Row(mainAxisSize:MainAxisSize.min,children:[Icon(Icons.verified_rounded,size:17),SizedBox(width:6),Flexible(child:Text('Verified'))]),
+              DoctorAvailability(app:app,doctorId:doctorId),
+              if(ready&&!cache&&d['freeChatTest']!=true)Text('${_money(_profileFee(d))} per chat')
+            ])),const SizedBox(height:16),
           section(context, 'Qualifications & registration', '${_profileText(d, 'qualification').isEmpty ? 'Qualifications not provided' : _profileText(d, 'qualification')}\nRegistration: ${_profileText(d, 'registrationNumber').isEmpty ? 'Not provided' : _profileText(d, 'registrationNumber')}'),
           if (experience is num && experience >= 0) section(context, 'Experience', '$experience years (profile information)'),
           section(context, 'Languages', _languages(d).isEmpty ? 'Not provided' : _languages(d).join(', ')),
@@ -399,7 +503,7 @@ class _ConsultationRequestState extends State<_ConsultationRequest> {
     }
     setState(() { busy = true; issue = null; });
     try {
-      final r = await widget.api.call('requestConsultation', {'doctorUid': widget.doctorId, 'requestId': requestId, 'concern': concern.text.trim(), 'consent': true}).timeout(const Duration(seconds: 25));
+      final r = await widget.api.call('requestConsultation', {'doctorUid': widget.doctorId, 'requestId': requestId, 'expectedFeePaise':_profileFee(widget.data), 'concern': concern.text.trim(), 'consent': true}).timeout(const Duration(seconds: 25));
       if (r is! Map || r['consultationId'] is! String) throw StateError('Invalid response');
       if (mounted) Navigator.pop(context, r['consultationId'] as String);
     } catch (e) {
@@ -475,10 +579,33 @@ class ConsultationRoom extends StatefulWidget {
 }
 class _ConsultationRoomState extends State<ConsultationRoom> with WidgetsBindingObserver, RouteAware {
   late final _ChatApi api = _ChatApi(widget.app);
+  final _attachments=GlobalKey<ChatAttachmentButtonState>();
+  StreamSubscription<User?>? _identity;
+  bool checkoutOpen=false, awaitingConfirmation=false;
   late final Razorpay checkout;
   final input = TextEditingController();
   bool busy = false, sending = false;
-  String? pendingId, pendingText;
+  String? pendingId, pendingText,pendingReply,replyTo,replyLabel;
+  bool failed=false;
+  final composerFocus=FocusNode();
+  static final drafts=<(String,String,String),({DateTime time,String body,String? reply,String? label,String? id})>{};
+  late final draftKey=(api.app.name,api.uid??'',widget.consultationId);
+  void rememberDraft(){
+    drafts.remove(draftKey);
+    if(input.text.trim().isEmpty||api.uid!=draftKey.$2||latest?['status']!='active')return;
+    if(drafts.length>=5)drafts.remove(drafts.keys.first);
+    drafts[draftKey]=(time:DateTime.now(),body:input.text,reply:replyTo,label:replyLabel,
+      id:pendingText==input.text.trim()&&pendingReply==replyTo?pendingId:null);
+  }
+  void selectReply(String id,Map<String,dynamic> m){
+    if(sending)return;
+    setState((){
+      replyTo=id;
+      replyLabel=m['voice']!=null?'Voice note':m['image']!=null?'Photo':m['report']!=null?'PDF report':(m['text']??'Message').toString();
+      failed=false;
+    });
+    composerFocus.requestFocus();
+  }
   int messageLimit = 50;
   Timer? timer;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? reads;
@@ -501,16 +628,112 @@ class _ConsultationRoomState extends State<ConsultationRoom> with WidgetsBinding
   @override
   void didPopNext() { markVisibleRead(); }
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) { if (state == AppLifecycleState.resumed) { markVisibleRead(); if (mounted) setState(() {}); } }
+  void didChangeAppLifecycleState(AppLifecycleState state) { if(state!=AppLifecycleState.resumed)_stopTyping(); if (state == AppLifecycleState.resumed) { markVisibleRead(); if (mounted) setState(() {}); } }
+  final _scroll = ScrollController();
+  void _jumpToLatest(){
+    if(!_scroll.hasClients)return;
+    if(motionReduced(context)){_scroll.jumpTo(0);return;}
+    unawaited(_scroll.animateTo(0,duration:const Duration(milliseconds:210),curve:Curves.easeOutCubic));
+  }
+  String? _incoming, _delivered, _read;
+  Timer? _typingStop, _typingExpiry;
+  DateTime? _lastTyping;
+  bool _messagesReady = false;
+  StreamSubscription<DocumentSnapshot<Map<String,dynamic>>>? _signals;
+  Map<String,dynamic> _peer = {};
+  String get _other => latest?['doctorUid']==FirebaseAuth.instanceFor(app:api.app).currentUser?.uid?'patient':'doctor';
+  bool get _visible => mounted && ModalRoute.of(context)?.isCurrent == true &&
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+  bool _signalNotice=false;
+  final _retryAfter=<String,DateTime>{};
+  Future<void> _signal(String action,{String? id,bool? active}) async {
+    try {
+      if(_retryAfter[action]?.isAfter(DateTime.now())==true)throw StateError('Retry later');
+      _retryAfter.remove(action);
+      await api.call('chatSignal',{...refs,'action':action,if(id!=null)'messageId':id,if(active!=null)'active':active});
+    } catch (error) {
+      if(error is FirebaseFunctionsException && !_signalNotice && mounted && action=='read' &&
+          const {'not-found','permission-denied','unimplemented'}.contains(error.code)){
+        _signalNotice=true;
+        WidgetsBinding.instance.addPostFrameCallback((_){
+          if(_visible)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Read receipts are unavailable. Unread counts may be delayed.')));
+        });
+      }
+      _retryAfter.putIfAbsent(action,()=>DateTime.now().add(const Duration(seconds:25)));
+      if (id!=null && mounted) {
+        if(_read==id && action=='read')_read=null;
+        if(_delivered==id && action=='delivered')_delivered=null;
+      }
+    }
+  }
+
+  void _typing(String value) {
+    if(value.trim().isEmpty){_stopTyping();return;}
+    final now=DateTime.now();
+    if(_lastTyping==null||now.difference(_lastTyping!).inSeconds>=4){
+      _lastTyping=now;
+      unawaited(_signal('typing',active:true));
+    }
+    _typingStop?.cancel();
+    _typingStop=Timer(const Duration(seconds:3),_stopTyping);
+  }
+
+  void _stopTyping(){
+    _typingStop?.cancel();
+    if(_lastTyping!=null){_lastTyping=null;unawaited(_signal('typing',active:false));}
+  }
+
+  bool get _isTyping {
+    final until=_peer['${_other}TypingUntil'];
+    return until is Timestamp && until.toDate().isAfter(DateTime.now());
+  }
+
+  ChatReceipt? _receipt(Timestamp? sent){
+    if(sent==null)return null;
+    bool reached(String kind){
+      final mark=_peer['$_other$kind'];
+      return mark is Timestamp && mark.compareTo(sent)>=0;
+    }
+    return reached('Read')?ChatReceipt.read:reached('Delivered')?ChatReceipt.delivered:ChatReceipt.sent;
+  }
+
+  void _loaded(List<QueryDocumentSnapshot<Map<String,dynamic>>> docs){
+    final uid=FirebaseAuth.instanceFor(app:api.app).currentUser?.uid;
+    if(uid==null)return;
+    _messagesReady=true;
+    _incoming=null;
+    for(final doc in docs){
+      if(doc.data()['senderUid']!=uid){_incoming=doc.id;break;}
+    }
+    final id=_incoming;
+    if(id!=null&&_delivered!=id){
+      _delivered=id;
+      unawaited(_signal('delivered',id:id));
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_){if(mounted)markVisibleRead();});
+  }
+
   void markVisibleRead() {
-    final c = latest;
-    if (c == null || !mounted || ModalRoute.of(context)?.isCurrent != true || WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
-    final uid = FirebaseAuth.instanceFor(app: api.app).currentUser?.uid;
-    if (uid == null || (uid != c['doctorUid'] && uid != c['patientUid'])) return;
-    final unread = c[c['doctorUid'] == uid ? 'doctorUnread' : 'patientUnread'];
-    if (unread is num && unread > 0 && !markingRead) {
-      markingRead = true;
-      api.call('updateConsultation', {...refs, 'action': 'read'}).catchError((_) => null).whenComplete(() => markingRead = false);
+    final c=latest;
+    if(!_visible||c==null)return;
+    final uid=FirebaseAuth.instanceFor(app:api.app).currentUser?.uid;
+    if(uid==null||(uid!=c['doctorUid']&&uid!=c['patientUid']))return;
+    final statusOnly=c['status']=='requested'||c['status']=='accepted';
+    if(!statusOnly&&!_messagesReady)return;
+    if(_scroll.hasClients&&_scroll.offset>4)return;
+    if(!statusOnly&&_incoming!=null&&!_scroll.hasClients)return;
+    final id=_incoming;
+    if(!statusOnly&&id!=null){
+      if(_read!=id){_read=id;unawaited(_signal('read',id:id));}
+      return;
+    }
+    final unread=c[uid==c['doctorUid']?'doctorUnread':'patientUnread'];
+    if(unread is num&&unread>0&&!markingRead&&
+        (statusOnly||c[uid==c['doctorUid']?'lastPatientMessageAt':'lastDoctorMessageAt']==null)){
+      markingRead=true;
+      api.call('updateConsultation',{...refs,'action':'read','expectedStatus':c['status'],'statusOnly':true})
+        .catchError((_)=>null).whenComplete(()=>markingRead=false);
     }
   }
   Stream<QuerySnapshot<Map<String, dynamic>>> messageStream() => api.db.collection('consultations').doc(widget.consultationId).collection('messages').orderBy('createdAt', descending: true).limit(messageLimit).snapshots();
@@ -518,10 +741,39 @@ class _ConsultationRoomState extends State<ConsultationRoom> with WidgetsBinding
   @override
   void initState() {
     super.initState(); WidgetsBinding.instance.addObserver(this); checkout = Razorpay();
-    checkout.on(Razorpay.EVENT_PAYMENT_SUCCESS, (PaymentSuccessResponse r) => checkPayment({'orderId': r.orderId, 'paymentId': r.paymentId, 'signature': r.signature}));
-    checkout.on(Razorpay.EVENT_PAYMENT_ERROR, (_) { if (mounted) { setState(() => busy = false); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Checkout closed. Check payment status before trying again if money was deducted.'))); }});
-    checkout.on(Razorpay.EVENT_EXTERNAL_WALLET, (_) {});
+    checkout.on(Razorpay.EVENT_PAYMENT_SUCCESS, (PaymentSuccessResponse r) {
+      checkoutOpen=false;awaitingConfirmation=true;
+      unawaited(checkPayment({'orderId':r.orderId,'paymentId':r.paymentId,'signature':r.signature}));
+    });
+    checkout.on(Razorpay.EVENT_PAYMENT_ERROR, (_) { checkoutOpen=false;if (mounted&&!awaitingConfirmation) { setState(() => busy = false); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Checkout closed. Check payment status before trying again if money was deducted.'))); }});
+    checkout.on(Razorpay.EVENT_EXTERNAL_WALLET, (_) {
+      checkoutOpen=false;
+      if(mounted)unawaited(checkPayment());
+    });
     timer = Timer.periodic(const Duration(seconds: 30), (_) { if (mounted && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed && ModalRoute.of(context)?.isCurrent == true) setState(() {}); });
+    final auth=FirebaseAuth.instanceFor(app:api.app);
+    final initialUid=auth.currentUser?.uid;
+    drafts.removeWhere((k,v)=>DateTime.now().difference(v.time).inMinutes>=10||k.$1==api.app.name&&k.$2!=initialUid);
+    final draft=drafts.remove(draftKey);
+    if(draft!=null){
+      input.text=draft.body;replyTo=draft.reply;replyLabel=draft.label;
+      pendingId=draft.id;pendingReply=replyTo;
+      pendingText=pendingId==null?null:input.text.trim();
+    }
+    _identity=auth.authStateChanges().listen((user){
+      if(mounted&&user?.uid!=initialUid){
+        reads?.cancel();_signals?.cancel();_typingStop?.cancel();
+        drafts.remove(draftKey);input.clear();replyTo=null;replyLabel=null;
+        setState((){latest=null;roomLoaded=true;_peer={};});
+      }
+    });
+    _scroll.addListener(markVisibleRead);
+    _signals=api.db.collection('consultations').doc(widget.consultationId).collection('signals').doc('live').snapshots().listen((snap){
+      if(!mounted)return;
+      setState(()=>_peer=snap.data()??{});
+      _typingExpiry?.cancel();
+      _typingExpiry=Timer(const Duration(milliseconds:6600),(){if(mounted)setState((){});});
+    },onError:(Object _){if(mounted)setState(()=>_peer={});});
     reads = room.listen((snap) {
       if (!mounted) return;
       setState(() { latest = snap.data(); roomLoaded = true; roomError = null; });
@@ -536,7 +788,7 @@ class _ConsultationRoomState extends State<ConsultationRoom> with WidgetsBinding
     }, onError: (Object e) { if (mounted) setState(() => roomError = e); });
   }
   @override
-  void dispose() { WidgetsBinding.instance.removeObserver(this); appRouteObserver.unsubscribe(this); timer?.cancel(); reads?.cancel(); checkout.clear(); input.dispose(); super.dispose(); }
+  void dispose() { rememberDraft();composerFocus.dispose();WidgetsBinding.instance.removeObserver(this); appRouteObserver.unsubscribe(this); _stopTyping(); _typingExpiry?.cancel(); _identity?.cancel(); _signals?.cancel(); _scroll.dispose(); timer?.cancel(); reads?.cancel(); checkout.clear(); input.dispose(); super.dispose(); }
   Future<void> action(String value) async {
     if (value == 'close' || value == 'cancel') {
       final confirmed = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
@@ -557,31 +809,48 @@ class _ConsultationRoomState extends State<ConsultationRoom> with WidgetsBinding
     setState(() => busy = true);
     try {
       final r = await api.call('checkConsultationPayment', {...refs, ...extra});
+      if(mounted&&r['status']=='pending'&&r['retryAllowed']==true&&!awaitingConfirmation){
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('No completed payment found. If you were charged, contact support before retrying.')));
+        return;
+      }
       if (mounted && r['status'] == 'pending') ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Payment confirmation pending. Check again shortly; do not pay again if money was deducted.')));
     } catch (e) { if (mounted) _error(context, e); }
     finally { if (mounted) setState(() => busy = false); }
   }
   Future<void> pay() async {
+    if(busy||checkoutOpen||awaitingConfirmation)return;
+    final initial=latest;
+    if(initial==null||initial['status']!='accepted'||initial['patientUid']!=api.uid||_freeTest(initial))return;
     setState(() => busy = true);
     try {
       // Reconcile before presenting checkout so captured orders are never reopened.
       final recovered = await api.call('checkConsultationPayment', refs);
-      if (recovered['status'] == 'active' || recovered['status'] == 'completed') return;
+      if (!mounted||latest?['status']!='accepted'||api.uid!=initial['patientUid'])return;
+      if(recovered['status']=='pending'&&!canResumeOrder(recovered as Map)){
+        throw StateError('Payment is being checked. Do not pay again. Use Check status or contact support.');
+      }
+      if(!['accepted','pending'].contains(recovered['status']))return;
       final order = await api.call('createConsultationOrder', refs);
-      if (!mounted || order['orderId'] == null) return;
+      if (!mounted || order['orderId'] == null || latest?['status']!='accepted'||api.uid!=initial['patientUid']||ModalRoute.of(context)?.isCurrent!=true)return;
+      if(!matchesChatOrder(order as Map,latest!)){
+        throw StateError('The checkout details changed. Reopen the chat to check the fee.');
+      }
+      checkoutOpen=true;
       checkout.open({'key': order['keyId'], 'order_id': order['orderId'], 'amount': order['amount'], 'currency': 'INR', 'name': 'DocQue', 'description': 'Text consultation', 'theme': {'color': '#78CDE2'}});
-    } catch (e) { if (mounted) _error(context, e); }
-    finally { if (mounted) setState(() => busy = false); }
+    } catch (e) { checkoutOpen=false;if (mounted) _error(context, e); }
+    finally { if (mounted&&!checkoutOpen) setState(() => busy = false); }
   }
   Future<void> send() async {
     if (sending || input.text.trim().isEmpty) return;
     setState(() => sending = true);
+    _stopTyping();
     final body = input.text.trim();
-    if (pendingText != body) { pendingText = body; pendingId = api.db.collection('consultations').doc().id; }
+    if (pendingText != body||pendingReply!=replyTo) {pendingReply=replyTo; pendingText = body; pendingId = api.db.collection('consultations').doc().id; }
     try {
-      await api.call('sendConsultationMessage', {...refs, 'messageId': pendingId, 'text': body});
-      if (mounted) { input.clear(); pendingId = null; pendingText = null; }
-    } catch (e) { if (mounted) _error(context, e); }
+      await api.call('sendConsultationMessage', {...refs, 'messageId': pendingId, 'text': body,if(replyTo!=null)'replyTo':replyTo});
+      if(drafts[draftKey]?.id==pendingId)drafts.remove(draftKey);
+      if (mounted) { failed=false;replyTo=null;replyLabel=null;if(input.text.trim()==body)input.clear(); pendingId = null; pendingText = null; _jumpToLatest(); }
+    } catch (e) { if(mounted){failed=input.text.trim()==body;_error(context,e);} }
     finally { if (mounted) setState(() => sending = false); }
   }
   Future<void> _details(Map<String, dynamic> c) async {
@@ -649,7 +918,7 @@ class _ConsultationRoomState extends State<ConsultationRoom> with WidgetsBinding
           Text(_money(c['feePaise'] as num), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700))]),
         const SizedBox(height: 12),
         SizedBox(width: double.infinity, child: MotionPress(child: ElevatedButton(
-          onPressed: busy ? null : pay, child: const Text('Pay & open chat')))),
+          onPressed: busy||checkoutOpen||awaitingConfirmation ? null : pay, child: Text(awaitingConfirmation?'Checking payment':'Pay & open chat')))),
         const SizedBox(height: 4),
         MotionPress(child: TextButton(onPressed: busy ? null : () => checkPayment(), child: const Text('Already paid? Check status'))),
         if (c['orderId'] == null && c['orderPreparing'] != true)
@@ -674,28 +943,52 @@ class _ConsultationRoomState extends State<ConsultationRoom> with WidgetsBinding
       }
       if (c == null) return const Scaffold(body: Center(child: CircularProgressIndicator()));
       final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
-      final doctor = c['doctorUid'] == api.uid;
+      final doctor = c['doctorUid'] == uid;
       final state = c['status'];
       final deadline = c['firstReplyBy'] as Timestamp?;
       final expiry = c['expiresAt'] as Timestamp?;
+      final minutesLeft = expiry == null ? null : (expiry.toDate().difference(DateTime.now()).inSeconds / 60).ceil();
       final overdue = !_freeTest(c) && c['firstDoctorReplyAt'] == null && deadline != null && deadline.toDate().isBefore(DateTime.now());
-      final open = state == 'active' && !overdue && expiry != null && expiry.toDate().isAfter(DateTime.now());
+      final open = state == 'active' && (_freeTest(c)||c['paymentStatus']=='paid') && !overdue && expiry != null && expiry.toDate().isAfter(DateTime.now());
       final waiting = state == 'requested' || state == 'accepted';
+      final colors=Theme.of(context).colorScheme;
+      final name=doctor?'Patient consultation':(c['doctorName']??'Doctor').toString();
+      final canClose=state=='active'&&(c['firstDoctorReplyAt']!=null||_freeTest(c))&&
+        (!doctor||_freeTest(c)||(expiry!=null&&!expiry.toDate().isAfter(DateTime.now())));
       return Scaffold(
-        appBar: AppBar(title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(doctor ? 'Patient consultation' : '${c['doctorName']}'), if (!doctor) DoctorAvailability(app: api.app, doctorId: c['doctorUid'] as String)]), actions: [
-          if (!doctor) IconButton(tooltip: 'Doctor profile', icon: const Icon(Icons.person_outline_rounded),
-            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => DoctorProfileScreen(app: api.app, doctorId: c['doctorUid'] as String)))),
-          if (state == 'active' && (c['firstDoctorReplyAt'] != null || _freeTest(c)) &&
-              (!doctor || _freeTest(c) || (expiry != null && !expiry.toDate().isAfter(DateTime.now()))))
-            IconButton(tooltip: 'End consultation', icon: const Icon(Icons.task_alt_rounded), onPressed: busy ? null : () => action('close')),
-        ]),
+        appBar: AppBar(backgroundColor:colors.surface,foregroundColor:colors.onSurface,titleSpacing:0,centerTitle:false,
+          toolbarHeight:MediaQuery.textScalerOf(context).scale(16)>21?90:70,
+          title:Row(children:[
+            if(MediaQuery.sizeOf(context).width>340)...[ChatAvatar(name,radius:21),const SizedBox(width:10)],
+            Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              Text(name,maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontWeight:FontWeight.bold,color:colors.onSurface,fontSize:17)),
+              if(!doctor)DefaultTextStyle(style:TextStyle(color:colors.onSurfaceVariant),child:DoctorAvailability(app:api.app,doctorId:c['doctorUid'] as String))]))]),
+          actions:[PopupMenuButton<String>(tooltip:'Chat options',onSelected:(value){
+            if(value=='details')_details(c);
+            if(value=='profile')Navigator.push(context,MaterialPageRoute(builder:(_)=>DoctorProfileScreen(app:api.app,doctorId:c['doctorUid'] as String)));
+            if(value=='close')action('close');
+          },itemBuilder:(_)=>[
+            if(!doctor)const PopupMenuItem(value:'profile',child:Text('Doctor profile')),
+            const PopupMenuItem(value:'details',child:Text('Consultation details')),
+            if(canClose)PopupMenuItem(value:'close',enabled:!busy,child:const Text('End consultation'))])]),
         bottomNavigationBar: _footer(c, doctor, overdue),
         body: SafeArea(bottom: false, child: Column(children: [
-          if (!typing) Material(color: Theme.of(context).colorScheme.surface,
-            child: ListTile(contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
-              title: MotionSwap(child: Text(_status(c), key: ValueKey(_status(c)), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
-              subtitle: state == 'active' && expiry != null ? Text('Chat ends ${_date(expiry)}', style: const TextStyle(fontSize: 11)) : null,
-              trailing: const Icon(Icons.chevron_right, size: 20), onTap: () => _details(c))),
+          if(!typing)Material(color:colors.surface,child:Padding(padding:const EdgeInsets.fromLTRB(12,0,12,8),
+            child:Wrap(alignment:WrapAlignment.spaceBetween,crossAxisAlignment:WrapCrossAlignment.center,spacing:10,children:[
+            TextButton.icon(onPressed:()=>_details(c),icon:const Icon(Icons.schedule_rounded,size:18),
+              label:Text(open?(minutesLeft!=null && minutesLeft>0 && minutesLeft<=60?'$minutesLeft min left':'Ends ${_date(expiry)}'):_status(c),style:TextStyle(fontSize:13,color:colors.onSurfaceVariant))),
+            if(!doctor)FilledButton.icon(style:FilledButton.styleFrom(backgroundColor:AppColors.brand,foregroundColor:AppColors.ink,minimumSize:const Size(48,48)),
+              onPressed:(){
+                final phone=FirebaseAuth.instanceFor(app:api.app).currentUser?.phoneNumber;
+                if(phone==null||!RegExp(r'^\+91[0-9]{10}$').hasMatch(phone)){
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Sign in with your linked phone to book.')));
+                  return;
+                }
+                Navigator.push(context,MaterialPageRoute(builder:(_)=>chatBookingDirectory(
+                  phone.substring(3),(c['doctorName']??'').toString().replaceFirst(RegExp(r'^dr\.?\s+',caseSensitive:false),''))));
+              },
+              icon:const Icon(Icons.calendar_month_outlined),label:const Text('Book Appointment'),
+            )]))),
           if (_freeTest(c) && !typing) const Padding(padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: AppNotice(text: '₹0 test conversation · no payment collected')),
           if (busy && !waiting && !overdue) const LinearProgressIndicator(),
@@ -704,12 +997,16 @@ class _ConsultationRoomState extends State<ConsultationRoom> with WidgetsBinding
           Expanded(child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
             stream: messages,
             builder: (context, messages) {
-              if (messages.hasError) return const Center(child: Text('Messages could not load. Please reconnect.'));
-              final docs = messages.data?.docs ?? [];
+              if (messages.hasError) return Center(child: TextButton.icon(
+                icon:const Icon(Icons.refresh), label:const Text('Retry loading messages'),
+                onPressed:()=>setState((){this.messages=messageStream();})));
+              if (!messages.hasData) return const Center(child:CircularProgressIndicator());
+              final docs = messages.data!.docs;
+              _loaded(docs);
               if (docs.isEmpty) return AppEmptyState(icon: Icons.chat_bubble_outline_rounded,
                 title: open ? 'Start your conversation' : overdue ? 'Doctor reply overdue' : 'Consultation closed',
                 message: open ? 'Your consultation is open. Send a message below.' : overdue ? 'The first-reply deadline has passed. You can request a refund review below.' : 'There are no messages in this conversation. View the consultation details for its status.');
-              return ListView.builder(reverse: true, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              return Stack(children:[ListView.builder(controller:_scroll,reverse: true, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                 findChildIndexCallback: (key) {
                   if (key is! ValueKey<String>) return null;
                   final index = docs.indexWhere((doc) => doc.id == key.value);
@@ -717,42 +1014,63 @@ class _ConsultationRoomState extends State<ConsultationRoom> with WidgetsBinding
                 }, padding: const EdgeInsets.all(16), itemCount: docs.length + 1,
                 itemBuilder: (context, i) {
                   if (i == docs.length) return docs.length < messageLimit ? const SizedBox.shrink() : MotionPress(child: TextButton(onPressed: () => setState(() { messageLimit += 50; this.messages = messageStream(); }), child: const Text('Load earlier messages')));
-                  final m = docs[i].data(); final mine = m['senderUid'] == api.uid;
+                  final m = docs[i].data(); final mine = m['senderUid'] == uid;
                   final day = _messageDay(m['createdAt'] as Timestamp?);
                   final previousDay = i + 1 < docs.length ? _messageDay(docs[i + 1].data()['createdAt'] as Timestamp?) : null;
                   return Column(key: ValueKey(docs[i].id), children: [
                     if (day != previousDay) Padding(padding: const EdgeInsets.symmetric(vertical: 12),
                       child: Text(day, style: Theme.of(context).textTheme.labelSmall)),
-                    Align(alignment: mine ? Alignment.centerRight : Alignment.centerLeft, child: Container(
-                    constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .8),
-                    margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(color: mine ? AppColors.brand : Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(16)),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Semantics(customSemanticsActions:open?{const CustomSemanticsAction(label:'Reply'):()=>selectReply(docs[i].id,m)}:null,
+                    child:GestureDetector(onDoubleTap:open?()=>selectReply(docs[i].id,m):null,
+                      onHorizontalDragEnd:open?(d){if((d.primaryVelocity??0)>150)selectReply(docs[i].id,m);}:null,
+                      child:ChatBubble(mine:mine,time:_messageTime(m['createdAt'] as Timestamp?),
+                      receipt:mine?_receipt(m['createdAt'] as Timestamp?):null,
+                      child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start, children:[
+                      if(m['reply'] is Map)Container(margin:const EdgeInsets.only(bottom:6),padding:const EdgeInsets.all(9),
+                        decoration:BoxDecoration(color:Colors.black.withValues(alpha:.07),borderRadius:BorderRadius.circular(10)),
+                        child:Text('↪ ${m['reply']['preview']}',maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:14,color:mine?AppColors.ink:colors.onSurface))),
+                      if(m['report'] is Map && m['report']['path'] is String)
+                        ChatReport(app:api.app,bytes:(m['report']['size'] as num?)?.toInt(),path:m['report']['path'] as String),
                       if (m['voice'] is Map && m['voice']['path'] is String)
-                        VoiceNotePlayer.private(key: ValueKey(m['voice']['path']), app: api.app, path: m['voice']['path'] as String),
+                        VoiceNotePlayer.private(key: ValueKey(m['voice']['path']), app: api.app, path: m['voice']['path'] as String,levels:(m['voice']['levels'] is List)?(m['voice']['levels'] as List).whereType<int>().take(300).toList():const []),
                       if (m['image'] is Map && m['image']['path'] is String) ...[
                         PrivateChatImage(key: ValueKey(m['image']['path']), app: api.app, path: m['image']['path'] as String),
                         const SizedBox(height: 8),
                       ],
                       if ((m['text'] as String? ?? '').isNotEmpty) SelectableText('${m['text']}', style: TextStyle(color: mine ? AppColors.ink : Theme.of(context).colorScheme.onSurface)),
-                      const SizedBox(height: 4), Text(_messageTime(m['createdAt'] as Timestamp?), style: TextStyle(fontSize: 10, color: mine ? AppColors.ink : Theme.of(context).colorScheme.onSurfaceVariant)),
-                    ]))),
+                    ])))),
                   ]);
-                });
+                }),
+                Positioned(right:12,bottom:12,child:ListenableBuilder(listenable:_scroll,builder:(context,_){
+                  if(!_scroll.hasClients||_scroll.offset<180)return const SizedBox.shrink();
+                  return IconButton.filledTonal(tooltip:'Latest messages',onPressed:_jumpToLatest,
+                    icon:const Icon(Icons.keyboard_arrow_down_rounded));
+                })),
+              ]);
             })),
 
+          if(open&&replyTo!=null)ListTile(dense:true,leading:const Icon(Icons.reply),title:Text(replyLabel??'Reply',maxLines:1,overflow:TextOverflow.ellipsis),trailing:IconButton(tooltip:'Cancel reply',icon:const Icon(Icons.close),onPressed:sending?null:()=>setState((){replyTo=null;replyLabel=null;failed=false;}))),
+          if(open&&failed&&!sending)TextButton.icon(onPressed:send,icon:const Icon(Icons.refresh),label:const Text('Send unconfirmed · Retry')),
+          if(open&&_isTyping)Align(alignment:Alignment.centerLeft,child:Padding(padding:const EdgeInsets.fromLTRB(18,2,12,8),
+            child:Text('•••  Typing…',style:TextStyle(color:colors.primary,fontWeight:FontWeight.w600)))),
           if (open) DecoratedBox(
             decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface,
               border: Border(top: BorderSide(color: Theme.of(context).colorScheme.outlineVariant))),
             child: SafeArea(top: false, child: Padding(padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
               child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                ChatAttachmentButton(app: api.app, consultationId: widget.consultationId, enabled: !sending),
-                VoiceNoteButton(app: api.app, consultationId: widget.consultationId, enabled: !sending),
-                Expanded(child: TextField(controller: input, enabled: !sending, minLines: 1, maxLines: 4, maxLength: 3000,
-                  decoration: const InputDecoration(hintText: 'Message…', counterText: ''))),
-                const SizedBox(width: 8), ValueListenableBuilder<TextEditingValue>(valueListenable: input, builder: (context, value, _) =>
-                  IconButton.filled(onPressed: sending || value.text.trim().isEmpty ? null : send, tooltip: 'Send message',
-                    icon: sending ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send_rounded))),
+                ChatAttachmentButton(key:_attachments,app: api.app, consultationId: widget.consultationId, enabled: !sending),
+                Expanded(child: TextField(controller: input, focusNode:composerFocus,onChanged:(v){if(failed)setState(()=>failed=false);_typing(v);}, minLines: 1, maxLines: 4, maxLength: 3000,
+                  textCapitalization:TextCapitalization.sentences,
+                  decoration: InputDecoration(hintText:'Message',counterText:'',filled:true,fillColor:colors.surfaceContainerLow,
+                    suffixIcon:MediaQuery.sizeOf(context).width<350?null:IconButton(onPressed:sending?null:()=>_attachments.currentState?.camera(),tooltip:'Take a photo',icon:const Icon(Icons.photo_camera_outlined)),
+                    enabledBorder:OutlineInputBorder(borderRadius:BorderRadius.circular(26),borderSide:BorderSide.none),
+                    contentPadding:const EdgeInsets.symmetric(horizontal:16,vertical:12)))),
+                const SizedBox(width: 8),
+                ValueListenableBuilder<TextEditingValue>(valueListenable: input, builder: (context, value, _) =>
+                  value.text.trim().isEmpty&&!sending
+                    ? VoiceNoteButton(app: api.app, consultationId: widget.consultationId, enabled: true)
+                    : IconButton.filled(style:IconButton.styleFrom(backgroundColor:AppColors.brand,foregroundColor:AppColors.ink,minimumSize:const Size.square(48)),onPressed: sending ? null : send, tooltip: 'Send message',
+                      icon: sending ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send_rounded))),
               ])))),
         ])),
       );

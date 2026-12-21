@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'consultation_screens.dart';
 import 'app_motion.dart';
 import 'home_screen.dart';
 import 'history_screen.dart';
@@ -17,6 +20,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     with SingleTickerProviderStateMixin {
   int _currentIndex = 0;
   late final List<Widget?> _pages;
+  late final Stream<User?> _authChanges = FirebaseAuth.instance.authStateChanges();
   late final AnimationController _settle;
   late final Animation<double> _opacity = _settle.drive(
     Tween<double>(begin: .94, end: 1).chain(CurveTween(curve: Curves.easeOut)));
@@ -25,16 +29,18 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
   void initState() {
     super.initState();
     _settle = AnimationController(vsync: this, duration: const Duration(milliseconds: 140), value: 1);
-    _pages = List<Widget?>.filled(3, null);
-    _pages[0] = HomeScreen(key: const PageStorageKey('home'), phone: widget.phone, onProfileTap: () => _onNavTap(2));
+    _pages = List<Widget?>.filled(4, null);
+    _pages[0] = HomeScreen(key: const PageStorageKey('home'), phone: widget.phone);
   }
 
   void _onNavTap(int index) {
     if (index == _currentIndex || index < 0 || index >= _pages.length) return;
     FocusManager.instance.primaryFocus?.unfocus();
-    _pages[index] ??= index == 1
-      ? HistoryScreen(key: const PageStorageKey('appointments'), phone: widget.phone, embedded: true)
-      : ProfileScreen(key: const PageStorageKey('profile'), phone: widget.phone, embedded: true);
+    _pages[index] ??= switch (index) {
+      1 => const ConsultationHub(key: PageStorageKey('chat'), embedded: true),
+      2 => HistoryScreen(key: const PageStorageKey('appointments'), phone: widget.phone, embedded: true),
+      _ => ProfileScreen(key: const PageStorageKey('profile'), phone: widget.phone, embedded: true),
+    };
     setState(() => _currentIndex = index);
     if (motionReduced(context)) { _settle.value = 1; }
     else { _settle.forward(from: 0); }
@@ -62,7 +68,54 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
                   child: RepaintBoundary(child: _pages[i] ?? const SizedBox.shrink()))),
           ])),
       ),
-      bottomNavigationBar: DocQueBottomNavigationBar(currentIndex: _currentIndex, onTap: _onNavTap),
+      bottomNavigationBar: StreamBuilder<User?>(
+        stream: _authChanges,
+        initialData: FirebaseAuth.instance.currentUser,
+        builder: (context, snapshot) {
+          final uid = snapshot.data?.uid;
+          if (uid == null || snapshot.hasError) {
+            return DocQueBottomNavigationBar(currentIndex: _currentIndex, onTap: _onNavTap);
+          }
+          return _PatientUnreadNavigation(
+            key: ValueKey(uid), uid: uid, index: _currentIndex, onTap: _onNavTap);
+        },
+      ),
     );
   }
+}
+
+/// Use exactly the existing patient's authorized inbox query. Never expose a
+/// clinician's or another patient's counters and never synthesize badge data.
+class _PatientUnreadNavigation extends StatefulWidget {
+  final String uid;
+  final int index;
+  final ValueChanged<int> onTap;
+  const _PatientUnreadNavigation({super.key, required this.uid,
+    required this.index, required this.onTap});
+
+  @override
+  State<_PatientUnreadNavigation> createState() => _PatientUnreadNavigationState();
+}
+
+class _PatientUnreadNavigationState extends State<_PatientUnreadNavigation> {
+  late final Stream<QuerySnapshot<Map<String, dynamic>>> _inbox =
+    FirebaseFirestore.instance.collection('consultations')
+      .where('patientUid', isEqualTo: widget.uid)
+      .orderBy('updatedAt', descending: true).limit(100).snapshots();
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+    stream: _inbox,
+    builder: (context, snapshot) {
+      int unread = 0;
+      if (!snapshot.hasError && FirebaseAuth.instance.currentUser?.uid == widget.uid) {
+        for (final doc in snapshot.data?.docs ?? <QueryDocumentSnapshot<Map<String, dynamic>>>[]) {
+          final count = doc.data()['patientUnread'];
+          if (count is num && count > 0) unread += count.toInt();
+        }
+      }
+      return DocQueBottomNavigationBar(
+        currentIndex: widget.index, onTap: widget.onTap, unreadChatCount: unread);
+    },
+  );
 }

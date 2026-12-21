@@ -52,3 +52,9 @@ app.*.map.json
 /android/app/google-services.json
 /android/build/
 
+
+# Local review artifacts and test dependencies
+/docque-review-files.zip
+/docque-review-layout.patch
+/firebase.json.backup-*
+node_modules/

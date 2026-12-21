@@ -43,7 +43,7 @@ android {
                     storePassword = keystoreProperties["storePassword"] as String
                 }
             } else {
-                signingConfig = signingConfigs.getByName("debug")
+                signingConfig = null // Never ship with the debug certificate.
             }
         }
     }

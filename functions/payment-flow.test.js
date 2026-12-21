@@ -4,7 +4,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 
-function setup() {
+function setup(orderOverride = {}) {
   const records = new Map();
   let orders = 0;
   const payments = new Map();
@@ -42,7 +42,7 @@ function setup() {
   firestore.Timestamp = {fromMillis: ms => ({toMillis: () => ms})};
   firestore.FieldValue = {serverTimestamp: () => ({toMillis: () => Date.now()}), delete: () => null, increment: n => n};
   const admin = {initializeApp(){}, firestore, storage: () => ({bucket: () => ({name:'test-bucket', file: path => ({getMetadata:async()=>{const f=imageFiles.get(path);if(!f)throw Object.assign(new Error('missing'),{code:404});return [f.metadata];}, download:async()=>[imageFiles.get(path).header]})})}), messaging: () => ({send: async data => {if(messagingFailures.has(data.token))throw Object.assign(new Error('provider failure'),{code:messagingFailures.get(data.token)});notifications.push(data);}})};
-  class Razorpay {constructor(){this.orders={create:async data=>{const order={...data,id:`order_${++orders}`};orderRecords.set(order.id,order);return order;}, fetchPayments: async id=>({items:[...payments.values()].filter(p=>p.order_id===id)}),fetch:async id=>orderRecords.get(id)};this.payments={fetch:async id=>payments.get(id)};}}
+  class Razorpay {constructor(){this.orders={create:async data=>{const order={...data,id:`order_${++orders}`,...orderOverride};orderRecords.set(order.id,order);return order;}, fetchPayments: async id=>({items:[...payments.values()].filter(p=>p.order_id===id)}),fetch:async id=>orderRecords.get(id)};this.payments={fetch:async id=>payments.get(id)};}}
   class HttpsError extends Error {constructor(code,message){super(message);this.code=code;}}
   const expose = (options,handler) => handler;
   const exports = {};
@@ -438,9 +438,12 @@ test('voice notes are private references and retrying the same message is idempo
  const path='consultationVoice/chat1/u1/voice1';
  const header=Buffer.alloc(16);header.write('ftyp',4);
  x.imageFiles.set(path,{metadata:{size:'2048',contentType:'audio/mp4'},header});
- const request={consultationId:'chat1',messageId:'voice1',voicePath:path};
+ const request={consultationId:'chat1',messageId:'voice1',voicePath:path,voiceLevels:[0,33,100]};
+ for(const voiceLevels of [[101],[-1],Array(301).fill(1),['20']])
+   await assert.rejects(x.call('sendConsultationMessage',{...request,voiceLevels}),e=>e.code==='invalid-argument');
  await x.call('sendConsultationMessage',request);await x.call('sendConsultationMessage',request);
  const m=x.records.get('consultations/chat1/messages/voice1');
+ assert.deepEqual(m.voice.levels,[0,33,100]);
  assert.equal(m.voice.path,path);assert.equal(m.text,'');
  assert.equal([...x.records.keys()].filter(key=>key.startsWith('consultations/chat1/messages/')).length,1);
  await assert.rejects(x.call('sendConsultationMessage',{...request,voicePath:'consultationVoice/chat1/other/voice1'}),e=>e.code==='invalid-argument');
@@ -611,4 +614,130 @@ test('token counter behind existing bookings is repaired without duplicating a t
 test('confirmed full refund permits a fresh appointment order without altering the old order',async()=>{
  const x=setup();await x.create();const a=x.records.get('clinic/c1/paymentAttempts/b1');Object.assign(a,{state:'refunded',refundedPaise:1000,paymentId:'pay_1'});
  const result=await x.create('b2');assert.equal(result.bookingId,'b2');assert.equal(x.orders(),2);assert.equal(a.orderId,'order_1');
+});
+
+test('chat signals require membership and an incoming message; read also confirms receipt',async()=>{
+ const x=setup();await activeChat(x);
+ const message={consultationId:'chat1',messageId:'m1',text:'Hello'};
+ await x.call('sendConsultationMessage',message);
+ const data={consultationId:'chat1',messageId:'m1',action:'read'};
+ await assert.rejects(x.call('chatSignal',data,'outsider'),e=>e.code==='permission-denied');
+ await assert.rejects(x.call('chatSignal',data),e=>e.code==='invalid-argument');
+ await x.call('chatSignal',{...data,action:'delivered'},'d1');
+ const signal=()=>x.records.get('consultations/chat1/signals/live');
+ assert(signal().doctorDelivered);assert(!signal().doctorRead);
+ assert.equal(x.records.get('consultations/chat1').doctorUnread,1);
+ await x.call('chatSignal',data,'d1');
+ assert.equal(signal().doctorRead.toMillis(),signal().doctorDelivered.toMillis());
+ assert.equal(x.records.get('consultations/chat1').doctorUnread,0);
+});
+test('old acknowledgements cannot clear newer unread messages or roll back watermarks',async()=>{
+ const x=setup();await activeChat(x);
+ const c=x.records.get('consultations/chat1');
+ c.lastDoctorMessageId='new';c.patientUnread=2;
+ for(const [id,t] of [['old',100],['new',200]]) x.records.set('consultations/chat1/messages/'+id,{senderUid:'d1',createdAt:{toMillis:()=>t}});
+ const read=id=>x.call('chatSignal',{consultationId:'chat1',messageId:id,action:'read'});
+ await read('old');assert.equal(x.records.get('consultations/chat1').patientUnread,2);
+ await read('new');await read('old');
+ assert.equal(x.records.get('consultations/chat1/signals/live').patientRead.toMillis(),200);
+ assert.equal(x.records.get('consultations/chat1').patientUnread,0);
+});
+test('typing expires and cannot be published in an unpaid room',async()=>{
+ const x=setup();await requestChat(x);
+ const payload={consultationId:'chat1',action:'typing',active:true};
+ await assert.rejects(x.call('chatSignal',payload),e=>e.code==='failed-precondition');
+ const y=setup();await activeChat(y);await y.call('chatSignal',payload);
+ const signal=()=>y.records.get('consultations/chat1/signals/live');
+ const until=signal().patientTypingUntil.toMillis();assert(until>Date.now()&&until<=Date.now()+6500);
+ await y.call('chatSignal',{...payload,active:false});assert.equal(signal().patientTypingUntil,null);
+});
+test('reports reject wrong paths, mixed attachments, corrupt PDFs and oversize files',async()=>{
+ const x=setup();await activeChat(x);
+ const path='consultationReports/chat1/u1/report1';
+ const data={consultationId:'chat1',messageId:'report1',reportPath:path};
+ const bad=e=>e.code==='invalid-argument';
+ await assert.rejects(x.call('sendConsultationMessage',{...data,reportPath:'other'}),bad);
+ await assert.rejects(x.call('sendConsultationMessage',{...data,voicePath:'consultationVoice/chat1/u1/report1'}),bad);
+ const bytes=Buffer.from('%PDF-1.4\nfixture\n%%EOF');
+ const mock={metadata:{size:bytes.length,contentType:'application/pdf'},header:Buffer.alloc(bytes.length)};
+ x.imageFiles.set(path,mock);await assert.rejects(x.call('sendConsultationMessage',data),bad);
+ mock.metadata.size=6*1024*1024;await assert.rejects(x.call('sendConsultationMessage',data),bad);
+ mock.metadata.size=bytes.length;mock.header=bytes;
+ await x.call('sendConsultationMessage',data);await x.call('sendConsultationMessage',data);
+ assert.equal(x.records.get('consultations/chat1/messages/report1').report.path,path);
+ assert.equal(x.records.get('consultations/chat1').lastMessageKind,'report');
+});
+
+test('charge consent is bound to the displayed fee, including free tests',async()=>{
+ const x=setup();doctor(x);
+ const request={doctorUid:'d1',requestId:'c',concern:'Sample concern only',consent:true,expectedFeePaise:2500};
+ await assert.rejects(x.call('requestConsultation',request),e=>e.code==='failed-precondition');
+ assert(!x.records.has('consultations/c'));
+ x.records.get('chatDoctors/d1').feePaise=2500;
+ await x.call('requestConsultation',request);
+ assert.equal(x.records.get('consultations/c').feePaise,2500);
+ x.records.get('chatDoctors/d1').freeChatTest=true;
+ await assert.rejects(x.call('requestConsultation',{...request,requestId:'test'}),e=>e.code==='failed-precondition');
+ assert.equal(x.orders(),0);
+});
+test('clinic checkout pauses while a payment is authorized',async()=>{
+ const x=setup();await x.create();
+ const check=()=>x.call('getBookingPaymentStatus',{clinicId:'c1',bookingId:'b1'});
+ assert.equal((await check()).retryAllowed,true);
+ x.capture();const p=x.payments.get('pay_1');
+ for(const status of ['created','authorized','unknown']){p.status=status;assert.equal((await check()).retryAllowed,false);}
+ p.status='failed';assert.equal((await check()).retryAllowed,true);
+ assert.equal(x.orders(),1);
+});
+test('chat retries reuse the order and reconcile capture before opening payment',async()=>{
+ const x=setup();await requestChat(x);
+ const ref={consultationId:'chat1'};
+ await x.call('respondConsultation',{...ref,action:'accept'},'d1');
+ const order=()=>x.call('createConsultationOrder',ref);
+ const first=await order();
+ x.capture();const p=x.payments.get('pay_1');
+ p.status='authorized';
+ assert.equal((await x.call('checkConsultationPayment',ref)).retryAllowed,false);
+ await assert.rejects(order(),e=>e.code==='failed-precondition');
+ p.status='failed';assert.equal((await order()).orderId,first.orderId);
+ p.status='captured';assert.equal((await order()).status,'active');
+ assert.equal(x.orders(),1);
+});
+test('expired chat orders cannot reopen checkout but can still reconcile capture',async()=>{
+ const x=setup();await requestChat(x);const ref={consultationId:'chat1'};
+ await x.call('respondConsultation',{...ref,action:'accept'},'d1');
+ await x.call('createConsultationOrder',ref);
+ x.records.get('consultations/chat1').payBy={toMillis:()=>Date.now()-1};
+ await assert.rejects(x.call('createConsultationOrder',ref),e=>e.code==='deadline-exceeded');
+ x.capture();assert.equal((await x.call('checkConsultationPayment',ref)).status,'active');
+});
+
+test('replies use same-room content and reject missing references or changed retries',async()=>{
+ const x=setup();await activeChat(x);
+ const send=(id,data)=>x.call('sendConsultationMessage',{consultationId:'chat1',messageId:id,...data});
+ await send('first',{text:'Sample original'});
+ const data={text:'Reply',replyTo:'first',preview:'wrong'};
+ const reply=d=>x.call('sendConsultationMessage',{consultationId:'chat1',messageId:'reply',...d},'d1');
+ await assert.rejects(reply({...data,replyTo:'missing'}),e=>e.code==='failed-precondition');
+ await reply(data);await reply(data);
+ assert.equal(x.records.get('consultations/chat1/messages/reply').reply.preview,'Sample original');
+ await assert.rejects(reply({...data,replyTo:null}),e=>e.code==='already-exists');
+});
+test('queue rebuild exposes only token numbers, count and average',async()=>{
+ const x=setup();await x.create();x.capture();
+ await x.call('getBookingPaymentStatus',{clinicId:'c1',bookingId:'b1'});
+ const b=x.records.get('clinic/c1/bookings/b1');
+ await x.call('ensureClinicQueue',{clinicId:'c1'});
+ const view=x.records.get('clinic/c1/queue/'+b.date);
+ assert.deepEqual(Object.keys(view).sort(),['average','done','missed','waiting']);
+ assert.equal(view.waiting[0],b.token);
+});
+
+test('clinic checkout rejects inconsistent gateway orders without another charge attempt',async()=>{
+  for (const bad of [{amount:1},{currency:'USD'},{id:''}]) {
+    const x=setup(bad);
+    await assert.rejects(x.create(),/Order details/);
+    await x.create().catch(()=>{});
+    assert.equal(x.orders(),1);
+  }
 });

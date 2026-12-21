@@ -9,7 +9,6 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'firebase_options.dart';
 import 'dashboard_screen.dart';
 
-const _kPrimary = AppColors.brandInk;
 
 class StaffLoginScreen extends StatefulWidget {
   const StaffLoginScreen({super.key});
@@ -81,6 +80,7 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
       if (!userDoc.exists || data == null || data['role'] != 'staff') {
         await staffAuth.signOut();
         await staffApp.delete();
+        if (!mounted) return;
         setState(() => _isLoading = false);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Access denied. Not a staff account.')),
@@ -123,6 +123,7 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
       try {
         await staffApp?.delete();
       } catch (_) {}
+      if (!mounted) return;
       setState(() => _isLoading = false);
       String message = 'Login failed. Please try again.';
       if (e.code == 'user-not-found' ||
@@ -145,6 +146,7 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
       try {
         await staffApp?.delete();
       } catch (_) {}
+      if (!mounted) return;
       setState(() => _isLoading = false);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(

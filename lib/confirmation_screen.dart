@@ -5,7 +5,6 @@ import 'app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'token_screen.dart';
 
-const _kPrimary = AppColors.brandInk;
 
 class ConfirmationScreen extends StatelessWidget {
   final String name;

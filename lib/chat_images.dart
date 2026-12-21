@@ -1,3 +1,4 @@
+import 'chat_reports.dart';
 import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -29,9 +30,9 @@ class ChatAttachmentButton extends StatefulWidget {
   final bool enabled;
   const ChatAttachmentButton({super.key, required this.app, required this.consultationId, required this.enabled});
   @override
-  State<ChatAttachmentButton> createState() => _ChatAttachmentButtonState();
+  State<ChatAttachmentButton> createState() => ChatAttachmentButtonState();
 }
-class _ChatAttachmentButtonState extends State<ChatAttachmentButton> {
+class ChatAttachmentButtonState extends State<ChatAttachmentButton> {
   bool picking = false;
   String get identity => '${widget.app.name}|${FirebaseAuth.instanceFor(app: widget.app).currentUser?.uid}|${widget.consultationId}';
   @override
@@ -50,27 +51,38 @@ class _ChatAttachmentButtonState extends State<ChatAttachmentButton> {
     if (!mounted) return;
     await Navigator.push(context, MaterialPageRoute(builder: (_) => _PhotoPreview(app: widget.app, consultationId: widget.consultationId, file: file)));
   }
-  Future<void> choose() async {
+  void camera()=>choose(ImageSource.camera);
+  Future<void> choose([ImageSource? direct]) async {
     if (picking || !widget.enabled) return;
     final originalIdentity = identity;
-    final source = await showModalBottomSheet<ImageSource>(context: context, showDragHandle: true, builder: (context) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+    final source = direct ?? await showModalBottomSheet<Object>(context: context, showDragHandle: true, builder: (context) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      ListTile(leading: const Icon(Icons.picture_as_pdf_outlined), title: const Text('PDF report or prescription'), subtitle: const Text('Up to 5 MB'), onTap: () => Navigator.pop(context, 'pdf')),
       ListTile(leading: const Icon(Icons.photo_camera_outlined), title: const Text('Take a photo'), onTap: () => Navigator.pop(context, ImageSource.camera)),
       ListTile(leading: const Icon(Icons.photo_library_outlined), title: const Text('Choose from gallery'), onTap: () => Navigator.pop(context, ImageSource.gallery)),
     ])));
     if (source == null || !mounted) return;
     setState(() => picking = true);
     try {
+      if (identity != originalIdentity) return;
+      if (source == 'pdf') {
+        await chooseReport(context,widget.app,widget.consultationId);
+        return;
+      }
+      if (source is! ImageSource) return;
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('pendingChatPhoto', originalIdentity);
       final file = await ImagePicker().pickImage(source: source, maxWidth: 1600, maxHeight: 1600, imageQuality: 85, requestFullMetadata: false);
       await prefs.remove('pendingChatPhoto');
       if (file != null && mounted && identity == originalIdentity) await preview(file);
-    } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_imageError(e)))); }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+        source == 'pdf' ? 'Could not open this PDF. Choose a file up to 5 MB.' : _imageError(e))));
+    }
     finally { if (mounted) setState(() => picking = false); }
   }
   @override
-  Widget build(BuildContext context) => IconButton(tooltip: 'Attach photo or use camera', onPressed: widget.enabled && !picking ? choose : null,
-    icon: const Icon(Icons.add_photo_alternate_outlined));
+  Widget build(BuildContext context) => IconButton(tooltip: 'Attach photo or PDF', onPressed: widget.enabled && !picking ? choose : null,
+    icon: const Icon(Icons.add_rounded));
 }
 
 class _PhotoPreview extends StatefulWidget {

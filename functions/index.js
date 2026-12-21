@@ -260,10 +260,12 @@ async function recoverAttempt(ref) {
     if (booking.status === 'cancelled') return {status:'cancelled',bookingId:a.bookingId};
     return {status: "confirmed", token: booking.token, name: a.name, bookingId: a.bookingId};
   }
-  if (!a.orderId) return {status: "pending"};
+  if (!a.orderId) return {status: "pending", retryAllowed:false};
   const payments = await gateway().orders.fetchPayments(a.orderId);
   const captured = payments.items.find(p => ['captured','refunded'].includes(p.status));
-  return captured ? finalizePayment(ref, captured) : {status: "pending"};
+  if (captured) return finalizePayment(ref, captured);
+  return {status: "pending", retryAllowed: a.state === "pending" && a.date === indiaDate() &&
+    payments.items.every(p => p.status === "failed")};
 }
 exports.createRazorpayOrder = onCall(paymentOptions, async request => {
   const user = identity(request);
@@ -313,8 +315,14 @@ exports.createRazorpayOrder = onCall(paymentOptions, async request => {
   // Reserve first. An ambiguous gateway error must never silently create another order.
   const order = await gateway().orders.create({amount: a.amount, currency: "INR", receipt: bookingFees.ledgerId(clinicId,bookingId).slice(0,40),
     notes: {clinicId, bookingId, purpose:'clinic_booking_fee'}});
+  if (!order || typeof order.id !== 'string' || !order.id.trim() ||
+      order.amount !== a.amount || order.currency !== 'INR') {
+    throw new HttpsError("failed-precondition", "Order details could not be verified. Check booking status before paying.");
+  }
   await db.runTransaction(async tx => {
     const current = await tx.get(ref);
+    if (current.data().orderId && current.data().orderId !== order.id)
+      throw new HttpsError("failed-precondition", "Order changed. Check booking status.");
     tx.update(ref, {orderId: order.id, ...(current.data().state === "preparing" ? {state: "pending"} : {})});
   });
   return {bookingId, orderId: order.id, amount: order.amount, currency: "INR", keyId: razorpayKeyId.value()};
@@ -659,3 +667,32 @@ exports.expireConsultationWindows=onSchedule({schedule:'every 30 minutes',region
 
 exports.reconcileDoctorSettlements=onSchedule({schedule:'every 60 minutes',region:REGION,
   secrets:[razorpayKeyId,razorpayKeySecret]},()=>marketplaceService.reconcilePendingPayouts());
+
+// The shared queue contains no patient identifiers or booking documents.
+// Recompute inside a transaction so out-of-order events cannot rewind it.
+async function refreshQueue(clinicId, onlyMissing=false) {
+  const day=indiaDate(), clinic=db.collection('clinic').doc(clinicId);
+  const view=clinic.collection('queue').doc(day);
+  return db.runTransaction(async tx=>{
+    const existing=await tx.get(view);
+    if(onlyMissing && existing.exists)return {ok:true};
+    if(!(await tx.get(clinic)).exists)return {ok:false};
+    const rows=(await tx.get(clinic.collection('bookings').where('date','==',day))).docs.map(d=>d.data());
+    const waiting=rows.filter(r=>r.status==='waiting'&&Number.isSafeInteger(r.token)).map(r=>r.token).sort((a,b)=>a-b);
+    const done=rows.filter(r=>r.status==='done');
+    const times=done.map(r=>r.doneAt?.toMillis?.()).filter(Number.isFinite).sort((a,b)=>a-b);
+    const average=times.length<2?10:Math.min(30,Math.max(5,Math.round((times.at(-1)-times[0])/60000/(times.length-1))));
+    tx.set(view,{waiting,done:done.length,missed:rows.filter(r=>r.status==='noshow').length,average});
+    return {ok:true};
+  });
+}
+exports.ensureClinicQueue=onCall({region:REGION},async r=>{
+  identity(r);
+  return refreshQueue(documentId(r.data.clinicId),true);
+});
+exports.syncClinicQueue=onDocumentWritten({region:REGION,document:'clinic/{clinicId}/bookings/{bookingId}',retry:true},async e=>{
+  const a=e.data?.before.data(), b=e.data?.after.data();
+  if(a?.date!==indiaDate()&&b?.date!==indiaDate())return;
+  if(a&&b&&a.status===b.status&&a.token===b.token&&a.date===b.date&&a.doneAt?.toMillis?.()===b.doneAt?.toMillis?.())return;
+  return refreshQueue(e.params.clinicId);
+});

@@ -1,3 +1,4 @@
+import 'clinic_queue.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'app_motion.dart';
@@ -10,7 +11,6 @@ import 'confirmation_screen.dart';
 import 'booking_summary_sheet.dart';
 import 'payment_screen.dart';
 
-const _kPrimary = AppColors.brandInk;
 
 class BookingScreen extends StatefulWidget {
   final String phone;
@@ -89,16 +89,6 @@ class _BookingScreenState extends State<BookingScreen> {
         backgroundColor: Colors.red.shade700,
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 5),
-      ),
-    );
-  }
-
-  void _showInfo(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        behavior: SnackBarBehavior.floating,
       ),
     );
   }
@@ -316,18 +306,10 @@ class _BookingScreenState extends State<BookingScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     // Waiting patients
-                    if (!widget.reviewMode) StreamBuilder<QuerySnapshot>(
-                      stream: FirebaseFirestore.instance
-                          .collection('clinic')
-                          .doc(widget.clinicId)
-                          .collection('bookings')
-                          .where('date', isEqualTo: _today)
-                          .where('status', isEqualTo: 'waiting')
-                          .snapshots(),
-                      builder: (context, snapshot) {
-                        final waiting =
-                            snapshot.hasData ? snapshot.data!.docs.length : 0;
-                        return Container(
+                    if (!widget.reviewMode) ClinicQueue(widget.clinicId,_today,builder:(context,queue){
+                      final tokens=(queue['waiting'] as List).cast<int>();
+                      final waiting=tokens.length;
+                      return Container(
                           width: double.infinity,
                           padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(

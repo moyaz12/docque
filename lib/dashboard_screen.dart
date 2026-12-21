@@ -1,3 +1,4 @@
+import 'clinic_hours.dart';
 import 'appointment_attendance.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -8,7 +9,6 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:cunning_document_scanner/cunning_document_scanner.dart';
-import 'package:intl/intl.dart';
 import 'dart:io';
 
 const _kPrimary = AppColors.brandInk;
@@ -87,7 +87,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         isDark ? Colors.grey.shade600 : Colors.grey.shade300;
 
     final today = _today;
-    final now = DateTime.now();
+    final now = clinicNow();
     final timeString =
         '${now.hour > 12 ? now.hour - 12 : (now.hour == 0 ? 12 : now.hour)}:${now.minute.toString().padLeft(2, '0')} ${now.hour >= 12 ? 'PM' : 'AM'}';
     final dateString = '${now.day}/${now.month}/${now.year}';
@@ -156,7 +156,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                       .collection('alerts')
                                       .doc('delay')
                                       .update({'active': false});
-                                  if (!mounted) return;
+                                  if (!context.mounted) return;
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     const SnackBar(
                                         content: Text('Delay alert cleared')),
@@ -164,7 +164,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 } catch (e) {
                                   debugPrint(
                                       '[Dashboard] clear delay alert failed: $e');
-                                  if (!mounted) return;
+                                  if (!context.mounted) return;
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     const SnackBar(
                                       content: Text(
@@ -196,7 +196,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           } catch (e) {
                             debugPrint('[Dashboard] logout failed: $e');
                           }
-                          if (!mounted) return;
+                          if (!context.mounted) return;
                           Navigator.pop(context);
                         },
                       ),

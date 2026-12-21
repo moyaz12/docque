@@ -147,7 +147,7 @@ class _TravelPlanCardState extends State<TravelPlanCard> {
   Widget build(BuildContext context) {
     final trip = int.tryParse(_minutes.text);
     final valid = trip != null && trip >= 1 && trip <= 170;
-    final lead = valid ? (trip ?? 0) + _bufferMinutes : 0;
+    final lead = valid ? trip + _bufferMinutes : 0;
     final leaveIn = widget.waitMinutes - lead;
     final leaveTime = DateTime.now().add(Duration(minutes: leaveIn > 0 ? leaveIn : 0));
     final formatted = TimeOfDay.fromDateTime(leaveTime).format(context);
